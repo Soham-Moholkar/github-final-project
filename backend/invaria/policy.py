@@ -56,6 +56,7 @@ def load_invariants(files):
             and fields
             and all(isinstance(field, str) and field.strip() for field in fields)
             and isinstance(controls, list)
+            and bool(controls)
             and all(isinstance(control, str) and IDENTIFIER.fullmatch(control) for control in controls)
             and isinstance(description, str)
         )

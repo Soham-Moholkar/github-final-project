@@ -144,3 +144,11 @@ The current user model is one trusted local developer. It has origin and host ch
 ## Next milestones
 
 See `docs/ROADMAP.md` for the next test gates and `docs/VALIDATION.md` for the verified state of this implementation. The supplied blueprint is retained unchanged.
+
+## MVP correctness and reliability
+
+See [MVP fixes](docs/MVP_FIXES.md) for policy behavior, privacy deletion, review revisions/history, Windows/Linux worker limits, streamed request caps, maintenance backups and verification commands. INVARIANT 1.1 treats repository business policy as declared intent and does not suppress sensitive-write candidates solely because control functions are named or called.
+
+## Investigation Studio
+
+Open the Investigation Studio tab in a completed scan to ask supported security questions, play saved evidence paths, and compare related scans. Deterministic answers work without Gemma. See [the demo and API guide](docs/INVESTIGATION_STUDIO.md).

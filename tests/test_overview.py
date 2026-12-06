@@ -1,7 +1,12 @@
 from types import SimpleNamespace
 
 import pytest
-from invaria.overview import BusinessImpactOverview, ProductOverview, business_impact_context, overview_context
+from invaria.overview import (
+    BusinessImpactOverview,
+    ProductOverview,
+    business_impact_context,
+    overview_context,
+)
 from pydantic import ValidationError
 
 

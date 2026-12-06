@@ -6,6 +6,7 @@ from pathlib import Path
 from .config import settings
 from .engine import evidence, stable, verify
 from .models import Finding
+from .process import run_bounded
 
 
 def run_semgrep(root, files):
@@ -16,7 +17,7 @@ def run_semgrep(root, files):
             "message": "Built-in AST checks ran. Semgrep is available in the Linux Docker image.",
         }
     try:
-        result = subprocess.run(
+        result = run_bounded(
             [
                 command,
                 "scan",
@@ -30,8 +31,7 @@ def run_semgrep(root, files):
                 "10",
                 str(root.resolve()),
             ],
-            capture_output=True,
-            text=True,
+            stdout_limit=16 * 1024 * 1024,
             timeout=120,
         )
         if result.returncode != 0:
@@ -65,7 +65,8 @@ def run_semgrep(root, files):
             if verify(finding, files):
                 findings.append(finding)
         return findings, {
-            "status": "completed",
+            "status": "partial" if body.get("errors") else "completed",
+            "version": body.get("version", "unknown"),
             "findings": len(findings),
             "errors": len(body.get("errors", [])),
         }

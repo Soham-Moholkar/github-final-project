@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from .config import settings
 from .reasoning import model_health
+from .redaction import scrub
 from .storage import Scan, ScanDocument, Session, update_scan
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ def generate_overview(id):
         with Session() as db:
             scan = db.get(Scan, id)
             documents = db.scalars(select(ScanDocument).where(ScanDocument.scan_id == id)).all()
-            context = overview_context(scan, documents)
+            context = scrub(overview_context(scan, documents))
         response = httpx.post(
             settings.ollama_url + "/api/chat",
             timeout=settings.model_timeout,
@@ -108,7 +109,7 @@ def generate_overview(id):
                         "if they are templates, unrelated, or absent, say so clearly and rely on code structure. "
                         "Return JSON matching the schema, with a concise 2-3 sentence summary."
                     )},
-                    {"role": "user", "content": json.dumps(context)},
+                    {"role": "user", "content": json.dumps(scrub(context))},
                 ],
                 "options": {"temperature": 0, "num_predict": 650, "num_ctx": 8192},
             },
@@ -133,7 +134,7 @@ def generate_overview(id):
 
 
 def business_impact_context(scan, documents):
-    context = overview_context(scan, documents)
+    context = scrub(overview_context(scan, documents))
     context["product_overview"] = scan.payload.get("product_overview", {}).get("summary")
     context["findings"] = [
         {
@@ -164,7 +165,7 @@ def generate_business_impact(id):
         with Session() as db:
             scan = db.get(Scan, id)
             documents = db.scalars(select(ScanDocument).where(ScanDocument.scan_id == id)).all()
-            context = business_impact_context(scan, documents)
+            context = scrub(business_impact_context(scan, documents))
         impacts = []
         findings = context["findings"]
         # A large structured response is unreliable on a compact local model.
@@ -200,7 +201,7 @@ def generate_business_impact(id):
                             "compliance obligations, breaches, or unsupported product capabilities. Do not repeat code snippets, credentials, "
                             "or personal data. Return JSON matching the schema."
                         )},
-                        {"role": "user", "content": json.dumps(batch_context)},
+                        {"role": "user", "content": json.dumps(scrub(batch_context))},
                     ],
                     "options": {"temperature": 0, "num_predict": 700, "num_ctx": 8192},
                 },
@@ -248,7 +249,7 @@ def generate_business_impact(id):
             "sources": [doc["name"] for doc in context["documents"]],
         })
     except Exception as exc:
-        logger.warning("Business impact overview failed for scan %s: %s", id, exc)
+        logger.warning("Business impact overview failed for scan %s: %s", id, type(exc).__name__)
         update_scan(id, business_impact_overview={
             "status": "unavailable",
             "message": (

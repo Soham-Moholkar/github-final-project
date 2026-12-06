@@ -61,7 +61,7 @@ def test_declared_business_invariant_requires_all_exact_control_markers():
     ]
 
 
-def test_declared_business_invariant_with_all_control_markers_suppresses_generic_candidate():
+def test_declared_business_calls_do_not_prove_enforcement():
     files = payment_route(
         "assertRefundAllowed(); withTransaction(() => requireIdempotency(req.headers.key)); "
         + scoped_payment_update()
@@ -81,4 +81,6 @@ def test_declared_business_invariant_with_all_control_markers_suppresses_generic
         }
     )
 
-    assert analyze(files)["findings"] == []
+    finding = analyze(files)["findings"][0]
+    assert finding.rule_id == "BFL001"
+    assert finding.algorithm["policy"]["coverage"] == "calls observed; enforcement unverified"

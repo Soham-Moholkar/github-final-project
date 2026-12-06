@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     max_document_total_bytes: int = 25_000_000
     max_document_characters: int = 750_000
     document_timeout: int = 45
+    max_request_bytes: int = 27_000_000
+    request_body_timeout: int = 60
     # Local developer tool. A token is required before binding beyond loopback.
     api_token: str = ""
     cors_origins: list[str] = [

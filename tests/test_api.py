@@ -233,3 +233,155 @@ def test_business_impact_endpoint_persists_one_plain_language_item_per_finding(c
     assert updated["business_impact_overview"]["impacts"][0]["finding_id"] == scan["findings"][0]["id"]
     report = client.get(f"/api/scans/{scan['id']}/export?format=markdown").text
     assert "Potential business impact:" in report
+
+
+def test_review_revision_conflict_history_and_audit_export(client):
+    scan_id = client.post("/api/scans", json={"source": "fixture", "repository": "bola-vulnerable"}).json()["id"]
+    scan = wait_for_scan(client, scan_id)
+    finding = scan["findings"][0]
+    url = f"/api/scans/{scan_id}/findings/{finding['id']}"
+    payload = {"status": "confirmed", "note": "password='reviewCanary'", "expected_review_revision": 0}
+    response = client.patch(url, json=payload)
+    assert response.status_code == 200
+    assert response.json()["review_revision"] == 1
+    assert "reviewCanary" not in response.text
+    assert client.patch(url, json=payload).status_code == 409
+    updated = client.get(f"/api/scans/{scan_id}").json()
+    assert len(updated["review_history"]) == 1
+    assert updated["review_history"][0]["after"]["review_status"] == "confirmed"
+    assert updated["algorithm"]["reported_hypotheses"] == len(updated["findings"])
+    assert updated["analysis_manifest"]["source_hashes"]
+    report = client.get(f"/api/scans/{scan_id}/export?format=markdown").text
+    assert "review_history" in report and "rule_coverage" in report and "analysis_manifest" in report
+    assert "reviewCanary" not in report
+
+
+def test_document_privacy_and_context_deletion(client):
+    result = client.post("/api/scans", data={"source": "fixture", "repository": "bola-vulnerable"},
+                         files={"documents": ("brief.md", b"# Billing\npassword='documentCanary'", "text/markdown")})
+    scan = wait_for_scan(client, result.json()["id"])
+    with Session() as db:
+        saved = db.scalar(select(ScanDocument).where(ScanDocument.scan_id == scan["id"]))
+        assert "documentCanary" not in saved.content
+    from invaria.storage import update_scan
+    update_scan(scan["id"], product_overview={"status": "queued"})
+    url = f"/api/scans/{scan['id']}/documents"
+    assert client.delete(url).status_code == 409
+    update_scan(scan["id"], product_overview={"status": "ready", "summary": "old summary"})
+    assert client.delete(url).status_code == 200
+    deleted = client.get(f"/api/scans/{scan['id']}").json()
+    assert deleted["documentation"]["deleted"]
+    assert not deleted["documentation"]["documents"]
+    assert "product_overview" not in deleted
+    assert deleted["findings"] == scan["findings"]
+    with Session() as db:
+        assert db.scalar(select(ScanDocument).where(ScanDocument.scan_id == scan["id"])) is None
+
+
+def test_early_request_cap_declared_and_streamed(client, monkeypatch):
+    from invaria.config import settings
+    monkeypatch.setattr(settings, "max_request_bytes", 80)
+    assert client.post("/api/scans", content=b"x", headers={"content-length": "100"}).status_code == 413
+    assert client.post("/api/scans", content=iter([b"x" * 50, b"y" * 50])).status_code == 413
+
+
+def test_model_requested_with_no_candidates_does_not_claim_inference(client, monkeypatch):
+    import invaria.pipeline as pipeline
+    monkeypatch.setattr(pipeline, "model_health", lambda: {"reasoning_ready": True})
+    result = client.post("/api/scans", json={"source": "fixture", "repository": "bola-fixed", "use_model": True})
+    scan = wait_for_scan(client, result.json()["id"])
+    assert scan["model_status"] == "no-candidates"
+    assert scan["llm_runs"] == []
+
+
+def test_invalid_evidence_is_rejected_before_model_input(client, monkeypatch):
+    import invaria.pipeline as pipeline
+    original = pipeline.isolated_analysis
+    calls = []
+
+    def forged(root):
+        report = original(root)
+        report["findings"][0].evidence[0].snippet = "not present in source"
+        return report
+
+    monkeypatch.setattr(pipeline, "isolated_analysis", forged)
+    monkeypatch.setattr(pipeline, "model_health", lambda: {"reasoning_ready": True})
+    monkeypatch.setattr(pipeline, "reason", lambda *args: calls.append(args))
+    result = client.post("/api/scans", json={"source": "fixture", "repository": "bola-vulnerable", "use_model": True})
+    scan = wait_for_scan(client, result.json()["id"])
+    assert scan["status"] == "completed"
+    assert scan["findings"] == [] and calls == []
+    assert scan["algorithm"]["reported_hypotheses"] == 0
+    assert scan["decisions"][0]["outcome"] == "rejected"
+
+
+def wait_studio(client, kind, identifier):
+    for _ in range(150):
+        job = client.get(f"/api/{kind}/{identifier}").json()
+        if job["status"] in {"completed", "failed"}:
+            return job
+        time.sleep(0.02)
+    pytest.fail("Studio job did not finish")
+
+
+def test_studio_question_trace_compare_and_exports(client):
+    scans = []
+    for variant in ("vulnerable", "fixed"):
+        accepted = client.post("/api/scans", json={"source": "fixture", "repository": f"bola-{variant}"})
+        scans.append(wait_for_scan(client, accepted.json()["id"]))
+    vulnerable, fixed = scans
+    original_findings = vulnerable["findings"]
+    accepted = client.post("/api/investigations", json={"scan_id": vulnerable["id"], "question": "Can another tenant access orders?"})
+    assert accepted.status_code == 202
+    identifier = accepted.json()["id"]
+    job = wait_studio(client, "investigations", identifier)
+    assert job["status"] == "completed", job
+    assert job["result"]["conclusion"] == "candidate_requires_review"
+    assert job["result"]["findings"][0]["trace"]["paths"]
+    assert client.get(f"/api/scans/{vulnerable['id']}").json()["findings"] == original_findings
+    for format in ("json", "markdown"):
+        assert client.get(f"/api/investigations/{identifier}/export?format={format}").status_code == 200
+    assert client.get(f"/api/scans/{vulnerable['id']}/studio-jobs").json()[0]["id"] == identifier
+    accepted = client.post("/api/comparisons", json={"baseline_scan_id": vulnerable["id"], "candidate_scan_id": fixed["id"]})
+    assert accepted.status_code == 202
+    comparison = wait_studio(client, "comparisons", accepted.json()["id"])
+    assert comparison["status"] == "completed"
+    assert comparison["result"]["counts"]["no_longer_reported"] == 1
+    assert comparison["result"]["rows"][0]["control_observations"]["candidate"]
+    for format in ("json", "markdown"):
+        assert client.get(f"/api/comparisons/{comparison['id']}/export?format={format}").status_code == 200
+    changed = client.post("/api/investigations", json={"scan_id": fixed["id"], "baseline_scan_id": vulnerable["id"], "question": "What changed after the fix?"})
+    assert wait_studio(client, "investigations", changed.json()["id"])["result"]["comparison"]["counts"]["no_longer_reported"] == 1
+
+
+def test_studio_rejects_unfinished_wrong_targets_and_full_queue(client):
+    import invaria.api as api
+    accepted = client.post("/api/scans", json={"source": "fixture", "repository": "bola-fixed"})
+    scan = wait_for_scan(client, accepted.json()["id"])
+    assert client.post("/api/investigations", json={"scan_id": scan["id"], "baseline_scan_id": "", "question": "Trace request"}).status_code == 422
+    assert client.post("/api/investigations", json={"scan_id": "missing", "question": "Trace request"}).status_code == 404
+    with Session.begin() as db:
+        db.add(Scan(id="unfinished-studio", source="fixture", repository="bola-fixed", status="running"))
+    assert client.post("/api/investigations", json={"scan_id": "unfinished-studio", "question": "Trace request"}).status_code == 409
+    other = client.post("/api/scans", json={"source": "fixture", "repository": "secrets-fixed"})
+    other_scan = wait_for_scan(client, other.json()["id"])
+    assert client.post("/api/comparisons", json={"baseline_scan_id": scan["id"], "candidate_scan_id": other_scan["id"]}).status_code == 422
+    for _ in range(6):
+        assert api.capacity.acquire(blocking=False)
+    try:
+        assert client.post("/api/investigations", json={"scan_id": scan["id"], "question": "Trace request"}).status_code == 429
+    finally:
+        for _ in range(6):
+            api.capacity.release()
+
+def test_transactional_updates_preserve_parallel_fields(client):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from invaria.storage import Scan, Session, update_scan, write_session
+    with write_session() as db:
+        db.add(Scan(id="concurrent-payload", repository="fixture", source="fixture", status="completed"))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda n: update_scan("concurrent-payload", **{f"field{n}": n}), range(8)))
+    with Session() as db:
+        scan = db.get(Scan, "concurrent-payload")
+        assert all(scan.payload[f"field{n}"] == n for n in range(8))

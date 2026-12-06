@@ -35,3 +35,26 @@ def test_extracts_docx_and_pdf_text(tmp_path):
 
     assert "Customers can inspect" in extract_text(docx_path, ".docx")
     assert "Only owners can read" in extract_text(pdf_path, ".pdf")
+
+
+def test_worker_failure_preserves_unique_upload_ids(tmp_path, monkeypatch):
+    import json
+    from uuid import uuid4
+
+    import invaria.documents as documents
+    from invaria.process import ProcessLimitError
+
+    def fail(*args, **kwargs):
+        raise ProcessLimitError("worker timeout")
+    monkeypatch.setattr(documents, "run_bounded", fail)
+    ids = []
+    for n in range(2):
+        root = tmp_path / str(n)
+        root.mkdir()
+        identifier = str(uuid4())
+        (root / 'manifest.json').write_text(json.dumps([dict(id=identifier, name='brief.txt', extension='.txt', size_bytes=5, sha256='0'*64, path='brief.txt')]))
+        records = documents.process_documents(root)
+        assert records[0]['status'] == 'unreadable'
+        assert records[0]['id'] == identifier
+        ids.append(identifier)
+    assert ids[0] != ids[1]

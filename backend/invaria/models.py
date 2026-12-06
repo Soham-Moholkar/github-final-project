@@ -34,6 +34,9 @@ class Finding(BaseModel):
     reasoning: dict | None = None
     review_status: Literal["open", "confirmed", "dismissed"] = "open"
     review_note: str = ""
+    review_revision: int = 0
+    trace: dict | None = None
+    comparison: dict | None = None
 
 
 class Reasoning(BaseModel):
@@ -51,5 +54,20 @@ class ScanRequest(BaseModel):
 
 
 class Feedback(BaseModel):
+    expected_review_revision: int | None = Field(default=None, ge=0)
     status: Literal["open", "confirmed", "dismissed"]
     note: str = Field(default="", max_length=2000)
+
+
+class InvestigationRequest(BaseModel):
+    scan_id: str = Field(min_length=1, max_length=36)
+    question: str = Field(min_length=1, max_length=1000)
+    baseline_scan_id: str | None = Field(default=None, min_length=1, max_length=36)
+    intent: Literal["authorization", "sensitive_writes", "path", "changes"] | None = None
+    entity_id: str | None = Field(default=None, max_length=80)
+    use_model: bool = False
+
+
+class ComparisonRequest(BaseModel):
+    baseline_scan_id: str = Field(min_length=1, max_length=36)
+    candidate_scan_id: str = Field(min_length=1, max_length=36)

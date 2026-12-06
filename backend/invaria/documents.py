@@ -8,7 +8,6 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import uuid
 import zipfile
@@ -16,6 +15,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
 from .config import settings
+from .process import run_bounded
+from .redaction import redact, scrub
 
 ALLOWED_EXTENSIONS = {".md", ".txt", ".pdf", ".docx", ".doc"}
 TEXT_EXTENSIONS = {".md", ".txt"}
@@ -92,7 +93,7 @@ def normalize_text(value: str) -> str:
     value = strip_control_characters(value).replace("\r\n", "\n").replace("\r", "\n")
     value = re.sub(r"[ \t]+", " ", value)
     value = re.sub(r"\n{3,}", "\n\n", value)
-    return value.strip()[: settings.max_document_characters]
+    return redact(value.strip())[: settings.max_document_characters]
 
 
 def document_hints(text: str, extension: str) -> tuple[list[str], str]:
@@ -149,7 +150,7 @@ def extract_text(path: Path, extension: str) -> str:
         tool = shutil.which("antiword")
         if not tool:
             raise ValueError("Legacy .doc extraction needs antiword. Use Docker or convert the file to .docx.")
-        result = subprocess.run([tool, str(path)], capture_output=True, timeout=20, check=False)
+        result = run_bounded([tool, str(path)], timeout=20, stdout_limit=8 * 1024 * 1024, memory=768 * 1024 * 1024)
         if result.returncode != 0:
             raise ValueError("Could not read this legacy Word document. Convert it to .docx and retry.")
         return normalize_text(result.stdout.decode("utf-8", errors="replace"))
@@ -202,31 +203,29 @@ def write_manifest(root: Path, saved: list[SavedDocument]):
 def process_documents(root: Path) -> list[dict]:
     if not root.exists() or not (root / "manifest.json").exists():
         return []
-    result = subprocess.run(
-        [sys.executable, "-m", "invaria.documents", "--worker", str(root.resolve())],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=settings.document_timeout,
-        check=False,
-    )
-    if result.returncode != 0:
-        return [
-            {
-                "id": "processing-error",
-                "name": "Uploaded documentation",
-                "extension": "",
-                "size_bytes": 0,
-                "sha256": "",
-                "status": "unreadable",
-                "characters_extracted": 0,
-                "headings": [],
-                "excerpt": "",
-                "content": "",
-                "error": "Documentation processing could not complete.",
-            }
-        ]
-    return json.loads(result.stdout)
+    try:
+        result = run_bounded(
+            [sys.executable, "-m", "invaria.documents", "--worker", str(root.resolve())],
+            timeout=settings.document_timeout, stdout_limit=8 * 1024 * 1024,
+            memory=768 * 1024 * 1024,
+        )
+        if result.returncode != 0:
+            raise ValueError("Document worker failed")
+        records = json.loads(result.stdout)
+        if not isinstance(records, list):
+            raise ValueError("Invalid document output")
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        if {r["id"] for r in records} != {r["id"] for r in manifest}:
+            raise ValueError("Document output identity mismatch")
+        return scrub(records)
+    except (ValueError, OSError, KeyError, TypeError):
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        return [dict(
+            {key: saved[key] for key in ("id", "name", "extension", "size_bytes", "sha256")},
+            status="unreadable", characters_extracted=0, headings=[], excerpt="", content="",
+            error="Documentation processing could not complete within its limits.",
+        ) for saved in manifest]
+
 
 
 if __name__ == "__main__":

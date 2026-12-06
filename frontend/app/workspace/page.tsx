@@ -1,4 +1,6 @@
 'use client';
+import { EvidenceCinema, type EvidenceTrace } from '@/components/studio/evidence-cinema';
+import { InvestigationStudio } from '@/components/studio/investigation-studio';
 import { useEffect, useState, useCallback, useMemo, useRef, type CSSProperties } from 'react';
 import {
   Shield,
@@ -79,6 +81,8 @@ type Finding = {
   references: { title: string; url: string }[];
   review_status: string;
   review_note: string;
+  review_revision?: number;
+  trace?: EvidenceTrace | null;
   algorithm?: {
     code_name: string;
     version: string;
@@ -143,6 +147,10 @@ type Scan = {
   summary?: Record<string, number>;
   coverage?: Record<string, number>;
   findings?: Finding[];
+  review_history?: { id: string; finding_id: string; created_at: string; actor: string; revision: number; before: {review_status: string; review_note: string}; after: {review_status: string; review_note: string} }[];
+  rule_coverage?: { rule_id: string; status: string; evaluated_units: number; scope: string; reason: string }[];
+  decisions?: { finding_id: string; rule_id: string; outcome: string; reason: string }[];
+  analysis_manifest?: { full_replay?: string; algorithm_version?: string; model_digest?: string };
   graph?: { nodes: Node[]; edges: Edge[] };
   schemas?: unknown[];
   routes?: {
@@ -173,11 +181,12 @@ type Scan = {
     message?: string;
   };
   retrieval_modes?: string[];
-  semgrep?: { status: string };
+  semgrep?: { status: string; errors?: number };
   events?: { stage: string; message: string; elapsed_seconds: number }[];
   documentation?: {
     trust: 'untrusted-hints-only';
     documents: UploadedDocument[];
+    deleted?: boolean;
     business_context: { name: string; headings: string[]; excerpt: string }[];
   };
 };
@@ -195,6 +204,9 @@ const fixtures: Record<string, string> = {
   'injection-fixed': 'SQL injection · fixed',
   'secrets-vulnerable': 'Credential · vulnerable',
   'secrets-fixed': 'Credential · fixed',
+  'business-vulnerable': 'Sensitive payment write · vulnerable',
+  'business-fixed': 'Sensitive payment write · fixed',
+  'business-controls': 'Payment write · unverified control calls',
 };
 const stages = [
   'ingestion',
@@ -219,9 +231,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       .catch(() => ({
         detail: 'The API is unavailable. Check that the backend is running.',
       }))) as { detail?: unknown };
-    throw new Error(
-      typeof b.detail === 'string' ? b.detail : 'Please check your input.',
-    );
+    throw Object.assign(new Error(typeof b.detail === 'string' ? b.detail : 'Please check your input.'), { status: r.status });
   }
   return r.json();
 }
@@ -244,7 +254,7 @@ function ProductOverview({ scan }: { scan: Scan }) {
     }
   }, [scan.id]);
   useEffect(() => {
-    if (!overview && !requested.current) {
+    if (!scan.documentation?.deleted && !overview && !requested.current) {
       requested.current = true;
       void requestOverview();
     }
@@ -307,7 +317,7 @@ function BusinessImpactOverview({ scan }: { scan: Scan }) {
     }
   }, [scan.id]);
   useEffect(() => {
-    if (!overview && scan.findings?.length && !requested.current) {
+    if (!scan.documentation?.deleted && !overview && scan.findings?.length && !requested.current) {
       requested.current = true;
       void requestBusinessImpact();
     }
@@ -877,7 +887,7 @@ export default function Home() {
       const rows = await api<Scan[]>('/scans');
       setScans(rows);
       setConnected(true);
-      setSelected((v) => v || rows[0]?.id || null);
+      setSelected((v) => v || new URLSearchParams(window.location.search).get('scan') || rows[0]?.id || null);
     } catch (e) {
       setConnected(false);
       setError((e as Error).message);
@@ -907,7 +917,7 @@ export default function Home() {
     const requestedLens = new URLSearchParams(window.location.search).get('lens');
     const nextLens = requestedLens === 'technical' ? 'technical' : 'business';
     setLens(nextLens);
-    setTab(nextLens === 'business' ? 'summary' : 'findings');
+    setTab(new URLSearchParams(window.location.search).get('tab') === 'studio' ? 'studio' : nextLens === 'business' ? 'summary' : 'findings');
     setExecutiveArea('');
     setGraphRoute('');
     const update = () =>
@@ -1112,20 +1122,32 @@ export default function Home() {
     try {
       const f = await api<Finding>(`/scans/${scan.id}/findings/${finding.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status, note }),
+        body: JSON.stringify({ status, note, expected_review_revision: finding.review_revision || 0 }),
       });
       setFinding(f);
-      setScan((s) =>
-        s
-          ? { ...s, findings: s.findings?.map((x) => (x.id === f.id ? f : x)) }
-          : s,
-      );
+      setNote(f.review_note || '');
+      setScan(await api<Scan>(`/scans/${scan.id}`));
+      setError('');
       setNotice('Review saved.');
     } catch (e) {
       setError((e as Error).message);
+      if ((e as Error & { status?: number }).status === 409) {
+        const fresh = await api<Scan>(`/scans/${scan.id}`);
+        setScan(fresh);
+        setFinding(fresh.findings?.find(item => item.id === finding.id) || null);
+        setNotice('Latest review loaded. Check it before submitting another change.');
+      }
     } finally {
       setSaving(false);
     }
+  }
+  async function deleteContext() {
+    if (!scan) return;
+    try {
+      await api(`/scans/${scan.id}/documents`, { method: 'DELETE' });
+      setScan(await api<Scan>(`/scans/${scan.id}`));
+      setNotice('Retained document context and generated summaries deleted. Findings and reviews remain.');
+    } catch (e) { setError((e as Error).message); }
   }
   async function download(format: string) {
     if (!scan) return;
@@ -1303,7 +1325,7 @@ export default function Home() {
             <div className="document-context">
               <p>
                 Optional business context. Documents are untrusted hints: they
-                never become source evidence or prove a security finding.
+                never become source evidence or prove a security finding. Redacted text is retained for local AI summaries; you can delete it from Coverage & audit.
               </p>
               {documents.length > 0 && (
                 <ul aria-label="Documents selected for upload">
@@ -1646,9 +1668,11 @@ export default function Home() {
                       <div className="tabbar">
                         <TabsList variant="line">
                           {lens === 'business' ? <>
+                            <TabsTrigger value="studio"><Search size={14} /> Investigation Studio</TabsTrigger>
                             <TabsTrigger value="summary"><Activity size={14} /> Decision briefing</TabsTrigger>
                             <TabsTrigger value="model"><Network size={14} /> Product map</TabsTrigger>
                           </> : <>
+                            <TabsTrigger value="studio"><Search size={14} /> Investigation Studio</TabsTrigger>
                             <TabsTrigger value="findings"><Shield size={14} /> Findings <span className="count">{scan.summary?.total || 0}</span></TabsTrigger>
                             <TabsTrigger value="graph"><Network size={14} /> Security graph</TabsTrigger>
                             <TabsTrigger value="model"><Network size={14} /> Application model</TabsTrigger>
@@ -1660,6 +1684,9 @@ export default function Home() {
                           Source references checked
                         </span>
                       </div>
+                      <TabsContent value="studio">
+                        <InvestigationStudio key={scan.id} scan={scan} scans={scans} />
+                      </TabsContent>
                       <TabsContent value="model">
                         {lens === 'business' ? (
                           <ProductModel
@@ -1914,7 +1941,7 @@ export default function Home() {
                               {scan.coverage?.functions || 0} named functions
                               extracted
                             </p>
-                            <p>Semgrep: {scan.semgrep?.status || 'unknown'}</p>
+                            <p>Semgrep: {scan.semgrep?.status || 'unknown'}; errors: {scan.semgrep?.errors || 0}</p>
                           </div>
                           <div>
                             <Sparkles size={20} />
@@ -1933,11 +1960,21 @@ export default function Home() {
                             </p>
                           </div>
                         </div>
+                        <section className="documentation-audit" aria-label="Rule coverage and decisions">
+                          <h3>Rule coverage</h3>
+                          {scan.rule_coverage?.length ? scan.rule_coverage.map(rule => <p key={rule.rule_id}><strong>{rule.rule_id}: {rule.status}</strong> - {rule.evaluated_units} {rule.scope}. {rule.reason}</p>) : <p>Detailed rule coverage was not recorded for this older scan.</p>}
+                          <h3>Candidate decisions</h3>
+                          {scan.decisions?.map((decision, index) => <p key={`${decision.finding_id}-${index}`}>{decision.rule_id}: {decision.outcome}. {decision.reason}</p>)}
+                          <p>{scan.analysis_manifest?.full_replay || 'Full analysis replay metadata was not recorded.'}</p>
+                          <h3>Review history</h3>
+                          {scan.review_history?.length ? scan.review_history.map(event => <p key={event.id}>{event.created_at} - {event.actor}, {event.finding_id}, revision {event.revision}: {event.before.review_status} to {event.after.review_status}. {event.after.review_note}</p>) : <p>No recorded review events.</p>}
+                        </section>
                         <section className="documentation-audit">
                           <div className="documentation-audit-heading">
                             <FileCode2 size={19} />
                             <div>
                               <h3>Business documentation</h3>
+                              {!!scan.documentation?.documents.length && <Button variant="outline" size="sm" onClick={() => void deleteContext()} disabled={(scan.status !== 'completed' && scan.status !== 'failed') || [scan.product_overview?.status, scan.business_impact_overview?.status].some(status => status === 'queued' || status === 'generating')}>Delete retained context and summaries</Button>}
                               <p>
                                 Untrusted context only. It is excluded from
                                 source evidence and finding verification.
@@ -1967,7 +2004,7 @@ export default function Home() {
                             </div>
                           ) : (
                             <p className="documentation-empty">
-                              No business documentation was attached to this analysis.
+                              {scan.documentation?.deleted ? 'Document context was deleted. Findings and reviews remain.' : 'No business documentation was attached to this analysis.'}
                             </p>
                           )}
                         </section>
@@ -2122,10 +2159,9 @@ export default function Home() {
                 <div className="evidence-status">
                   <ShieldCheck size={18} />
                   <div>
-                    <strong>Static evidence verified</strong>
+                    <strong>Source evidence checked</strong>
                     <p>
-                      Source references match the snapshot. Exploitability needs
-                      review.
+                      Source references match the snapshot. Model references: {finding.reasoning ? 'checked' : 'not reviewed'}. Human review: {finding.review_status}. These checks do not prove exploitability.
                     </p>
                   </div>
                 </div>
@@ -2141,6 +2177,7 @@ export default function Home() {
                     {!!finding.algorithm.unresolved_conditions.length && <small className="ledger-note">Review condition: {finding.algorithm.unresolved_conditions[0]}</small>}
                   </section>
                 )}
+                <EvidenceCinema key={finding.id} trace={finding.trace} evidence={finding.evidence} />
                 <section>
                   <h3>What we found</h3>
                   <p>{finding.summary}</p>
@@ -2227,6 +2264,7 @@ export default function Home() {
                   <h3>
                     Your review <Status value={finding.review_status} />
                   </h3>
+                  <p>Latest saved note (revision {finding.review_revision || 0}): {finding.review_note || 'No note saved.'}</p>
                   <Textarea
                     aria-label="Review note"
                     placeholder="Record the access policy, existing controls, or why this is a false positive…"

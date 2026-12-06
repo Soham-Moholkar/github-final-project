@@ -6,6 +6,7 @@ import httpx
 
 from .config import settings
 from .models import Reasoning
+from .redaction import scrub
 
 GUIDANCE = json.loads((Path(__file__).parent / "knowledge/guidance.json").read_text())
 PROMPT_VERSION = "evidence-v1"
@@ -27,6 +28,7 @@ def model_health():
             "embedding_model": settings.embedding_model,
             "embedding_ready": available(settings.embedding_model),
             "installed_models": models,
+            "model_digests": {m["name"]: m.get("digest") for m in response.json()["models"]},
         }
     except (httpx.HTTPError, ValueError, KeyError):
         return {
@@ -77,7 +79,7 @@ def reason(finding, guidance, documentation_hints=None):
             "format": Reasoning.model_json_schema(),
             "messages": [
                 {"role": "system", "content": prompt},
-                {"role": "user", "content": json.dumps(bundle)},
+                {"role": "user", "content": json.dumps(scrub(bundle))},
             ],
             "options": {"temperature": 0, "num_predict": 1000, "num_ctx": 8192},
         },
@@ -86,7 +88,7 @@ def reason(finding, guidance, documentation_hints=None):
     body = response.json()
     result = validate_reasoning(body["message"]["content"], finding)
     return {
-        **result.model_dump(),
+        **scrub(result.model_dump()),
         "model": settings.reasoning_model,
         "prompt_version": PROMPT_VERSION,
         "reference_validation": "passed",
@@ -100,7 +102,7 @@ def embed(texts):
         settings.ollama_url + "/api/embed",
         timeout=settings.model_timeout,
         trust_env=False,
-        json={"model": settings.embedding_model, "input": texts},
+        json={"model": settings.embedding_model, "input": scrub(texts)},
     )
     response.raise_for_status()
     vectors = response.json()["embeddings"]

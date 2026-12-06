@@ -1,15 +1,20 @@
+import hashlib
+import importlib.metadata
 import logging
+import platform
 import shutil
 from collections import Counter
+from pathlib import Path
 from time import perf_counter
 
-from .algorithm import decision_record, scan_ledger
+from .algorithm import VERSION, candidate_decision, decision_record, scan_ledger
 from .config import settings
 from .documents import process_documents
 from .engine import verify
 from .ingestion import ingest
 from .rag import guidance_for
-from .reasoning import model_health, reason
+from .reasoning import PROMPT_VERSION, model_health, reason
+from .redaction import scrub
 from .semgrep_runner import run_semgrep
 from .storage import document_metadata, replace_scan_documents, update_scan
 from .worker import isolated_analysis
@@ -57,6 +62,7 @@ def execute_scan(id, request):
         analysis = isolated_analysis(root)
         warnings += analysis.pop("warnings")
         findings = analysis.pop("findings")
+        decisions = analysis.pop("decisions", [])
         stage("baseline", "Running deterministic security checks and the optional Semgrep baseline.")
         extra, semgrep = run_semgrep(root, files)
         for candidate in extra:
@@ -68,6 +74,7 @@ def execute_scan(id, request):
             candidate.confidence = candidate.algorithm["confidence"]
             if candidate.algorithm["decision"] != "reported":
                 warnings.append(f"Baseline candidate {candidate.id} did not satisfy the INVARIANT evidence gate.")
+                decisions.append(candidate_decision(candidate, "rejected", "evidence gate failed"))
                 continue
             if not any(
                 f.category == candidate.category
@@ -79,9 +86,20 @@ def execute_scan(id, request):
                 for f in findings
             ):
                 findings.append(candidate)
-        # This includes first-party and Semgrep candidates. The worker's
-        # initial ledger only covers candidates generated before this stage.
+                decisions.append(candidate_decision(candidate, "reported", "baseline evidence checked"))
+            else:
+                decisions.append(candidate_decision(candidate, "deduplicated", "overlapping deterministic candidate"))
+        verified = []
+        for finding in findings:
+            if verify(finding, files):
+                verified.append(finding)
+            else:
+                decisions = [record for record in decisions if record["finding_id"] != finding.id]
+                decisions.append(candidate_decision(finding, "rejected", "invalid source evidence"))
+                warnings.append("A candidate with inconsistent evidence was rejected before model review.")
+        findings = verified
         analysis["algorithm"] = scan_ledger(findings)
+        analysis["decisions"] = decisions
         stage("reasoning", "Retrieving trusted guidance and reviewing evidence bundles.")
         health = model_health() if request.use_model else {"reasoning_ready": False}
         model_status = (
@@ -95,6 +113,8 @@ def execute_scan(id, request):
             warnings.append(
                 f"Requested model {settings.reasoning_model} is unavailable. Findings have deterministic evidence only."
             )
+        if request.use_model and not findings:
+            model_status = "no-candidates"
         llm_runs, retrieval_modes = [], set()
         for finding in findings:
             guidance, mode = guidance_for(finding)
@@ -120,9 +140,7 @@ def execute_scan(id, request):
                         f"Model review unavailable or rejected for {finding.id}; static finding retained."
                     )
         stage("verification", "Checking every evidence file, line range, and snippet against the snapshot.")
-        verified = [f for f in findings if verify(f, files)]
-        if len(verified) != len(findings):
-            warnings.append("Findings with inconsistent evidence were rejected.")
+        verified = findings  # Already verified before any inference; source snapshot is immutable.
         if analysis["coverage"].get("javascript_files") and not analysis["routes"]:
             warnings.append(
                 "No supported Express routes found. Zero route findings does not mean this application is safe."
@@ -132,6 +150,24 @@ def execute_scan(id, request):
                 "No supported server routes were found. Direct Python and client configuration checks ran; zero findings does not mean this application is safe."
             )
         stage("report", "Saving findings, graph, coverage and model audit records.")
+        if semgrep.get("errors"):
+            warnings.append("Semgrep coverage is partial; inspect its error count.")
+        package_versions = {}
+        for package in ("tree-sitter", "tree-sitter-javascript", "tree-sitter-typescript", "semgrep", "invaria"):
+            try:
+                package_versions[package] = importlib.metadata.version(package)
+            except importlib.metadata.PackageNotFoundError:
+                package_versions[package] = "unavailable-in-api-environment"
+        package_versions["semgrep"] = semgrep.get("version", package_versions["semgrep"])
+        analysis["analysis_manifest"] = {
+            "schema_version": 1, "studio_schema_version": 1, "commit": commit, "python": platform.python_version(),
+            "packages": package_versions, "algorithm_version": VERSION, "prompt_version": PROMPT_VERSION,
+            "rules_sha256": hashlib.sha256((Path(__file__).parent / "rules/baseline.yml").read_bytes()).hexdigest(),
+            "source_hashes": {name: hashlib.sha256(content.encode()).hexdigest() for name, content in files.items()},
+            "settings": scrub(settings.model_dump(exclude={"api_token", "database_url", "data_dir", "fixture_dir", "ollama_url"})),
+            "model_digest": health.get("model_digests", {}).get(settings.reasoning_model),
+            "full_replay": "unavailable; source snapshots are ephemeral",
+        }
         counts = Counter(f.severity for f in verified)
         update_scan(
             id,
@@ -156,7 +192,7 @@ def execute_scan(id, request):
             ],
         )
     except Exception as exc:
-        logger.exception("Scan %s failed", id)
+        logger.error("Scan %s failed: %s", id, type(exc).__name__)
         message = (
             str(exc)
             if isinstance(exc, ValueError)

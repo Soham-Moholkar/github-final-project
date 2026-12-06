@@ -2,10 +2,12 @@ import hashlib
 import re
 from collections import defaultdict
 
-from .algorithm import decision_record, scan_ledger
+from .algorithm import candidate_decision, decision_record, scan_ledger
 from .models import Evidence, Finding
 from .parser import field_text, member, parse, text, walk
 from .policy import load_invariants, matching_invariants
+from .redaction import redact
+from .traces import attach_trace
 
 SOURCE = re.compile(r"\b(?:req|request)\.(?:params|query|body|headers|cookies)\b")
 IDENTITY = re.compile(
@@ -70,25 +72,6 @@ COMMERCE_TERMS = {"cart", "coupon", "discount", "inventory", "order", "price", "
 
 def stable(*parts):
     return hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:20]
-
-
-def redact(value):
-    # Never send literal secret evidence to model providers or report exports.
-    value = re.sub(
-        r"(?i)((?:secret|api[_-]?key|password|token)\s*[:=]\s*)(['\"])([^'\"\n]{8,})\2",
-        r"\1\2[REDACTED]\2",
-        value,
-    )
-    value = re.sub(
-        r"(?i)(os\.(?:getenv|environ\.get)\(\s*['\"][^'\"]*(?:secret|api[_-]?key|password|token)[^'\"]*['\"]\s*,\s*)(['\"])([^'\"\n]{8,})\2",
-        r"\1\2[REDACTED]\2",
-        value,
-    )
-    return re.sub(
-        r"(?i)(Field\(\s*default\s*=\s*)(['\"])([^'\"\n]{8,})\2(?=\s*,\s*alias\s*=\s*['\"][^'\"]*(?:secret|api[_-]?key|password|token)[^'\"]*['\"])",
-        r"\1\2[REDACTED]\2",
-        value,
-    )
 
 
 def evidence(files, file, line, end_line, kind):
@@ -218,8 +201,8 @@ def policy_controls(route, invariants):
     """
 
     required = sorted({control for invariant in invariants for control in invariant.controls})
-    code = "\n".join(text(fn) for _, fn in route.handlers)
-    observed = [control for control in required if re.search(rf"\b{re.escape(control)}\b", code)]
+    calls = {field_text(node, "function") for _, fn in route.handlers for node in walk(fn) if node.type == "call_expression"}
+    observed = [control for control in required if control in calls]
     return required, observed
 
 
@@ -464,6 +447,7 @@ def analyze(files):
                             ],
                         )
                         finding.confidence = finding.algorithm["confidence"]
+                        attach_trace(finding, nodes, edges, start=rid, target=model_id, file=file, operation=f"{obj}.{method}", via=qid)
                         findings.append(finding)
                     if method in WRITE_METHODS:
                         business_fields = request_controlled_business_fields(args, aliases)
@@ -494,19 +478,13 @@ def analyze(files):
                                 "observed_control_markers": observed_controls,
                                 "missing_control_markers": missing_controls,
                                 "coverage": (
-                                    "declared controls observed; semantic correctness is not proven"
+                                    "calls observed; enforcement unverified"
                                     if matched and not missing_controls
                                     else "declared policy has missing control markers"
                                     if matched
                                     else "no repository policy matched"
                                 ),
                             }
-                            # A repository owner can declare exact control markers for a
-                            # flow. When they all exist, record coverage instead of
-                            # generating the generic candidate. A later semantic verifier
-                            # must still test whether they enforce the policy correctly.
-                            if matched and not missing_controls:
-                                continue
                             mutation_ev = evidence(
                                 files, file, call.start_point.row + 1, call.end_point.row + 1, "mutation"
                             )
@@ -526,7 +504,7 @@ def analyze(files):
                                 route=label,
                                 summary=(
                                     f"Request-controlled {', '.join(business_fields)} reaches {obj}.{method} "
-                                    f"in a {domain} operation without a fully observed declared invariant."
+                                    f"in a {domain} operation whose enforcement is unverified."
                                 ),
                                 impact=(
                                     "A caller may alter transaction value, balance, inventory, discount, or state "
@@ -546,7 +524,7 @@ def analyze(files):
                                     label,
                                     f"Caller supplies {', '.join(business_fields)}",
                                     f"{obj}.{method} performs a persistent mutation",
-                                    "Business invariant is absent or its declared markers are incomplete",
+                                    "Business enforcement remains unverified even when declared calls are observed",
                                 ],
                                 evidence=[route_ev, *flow_evidence, mutation_ev],
                             )
@@ -557,6 +535,7 @@ def analyze(files):
                                 policy=policy,
                             )
                             finding.confidence = finding.algorithm["confidence"]
+                            attach_trace(finding, nodes, edges, start=rid, target=model_id, file=file, operation=f"{obj}.{method}", via=qid)
                             findings.append(finding)
                 sink = field_text(call, "function")
                 unsafe_kind = None
@@ -596,6 +575,10 @@ def analyze(files):
                         finding, uncertainties=finding.assumptions, risk_signals=["executable sink"]
                     )
                     finding.confidence = finding.algorithm["confidence"]
+                    sink_id = stable(file, call.start_byte, "execution-sink")
+                    add_node(sink_id, "Sink", sink, file=file, line=call.start_point.row + 1)
+                    edge(fid, sink_id, "EXECUTES_STATIC")
+                    attach_trace(finding, nodes, edges, start=rid, target=sink_id, file=file, operation=sink)
                     findings.append(finding)
     # AST-only literal secret detection excludes comments and environment lookups.
     for file, unit in units.items():
@@ -640,10 +623,19 @@ def analyze(files):
             )
             finding.algorithm = decision_record(finding, uncertainties=finding.assumptions)
             finding.confidence = finding.algorithm["confidence"]
+            secret_id = stable(file, node.start_byte, "credential-assignment")
+            add_node(secret_id, "Source", name, file=file, line=node.start_point.row + 1)
+            attach_trace(finding, nodes, edges, start=secret_id, target=secret_id, file=file, operation=name)
             findings.append(finding)
     valid = {
         f.id: f for f in findings if verify(f, files) and (f.algorithm or {}).get("decision") == "reported"
     }
+    decisions, seen = [], set()
+    for finding in findings:
+        outcome = "deduplicated" if finding.id in seen else "reported" if finding.id in valid else "rejected"
+        reason = "duplicate candidate" if outcome == "deduplicated" else "source evidence checked" if outcome == "reported" else "invalid evidence or gate"
+        decisions.append(candidate_decision(finding, outcome, reason))
+        seen.add(finding.id)
     return {
         "findings": list(valid.values()),
         "graph": {"nodes": list(nodes.values()), "edges": edges},
@@ -671,5 +663,18 @@ def analyze(files):
             "functions": sum(len(u.functions) for u in units.values())
             + supplemental_coverage["functions"],
         },
+        "rule_coverage": [
+            {"rule_id": rule, "status": "evaluated" if count else "skipped", "evaluated_units": count,
+             "scope": scope, "reason": "bounded syntax checks; not complete control-flow proof" if count else "no supported analysis units"}
+            for rule, count, scope in [
+                ("BOLA001", sum(bool(r.handlers) for r in routes), "resolved Express routes"),
+                ("BFL001", sum(bool(r.handlers) for r in routes), "resolved Express routes"),
+                ("INJ001", sum(bool(r.handlers) for r in routes), "resolved Express routes"),
+                ("SEC001", len(units), "JS/TS source units"),
+                ("CFG001", supplemental_coverage["python_files"], "Python configuration files"),
+                ("FBA001", supplemental_coverage["client_config_files"], "client configuration files"),
+            ]
+        ],
+        "decisions": decisions,
         "algorithm": scan_ledger(list(valid.values())),
     }

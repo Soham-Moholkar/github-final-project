@@ -1,5 +1,6 @@
 import hmac
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from threading import BoundedSemaphore, Lock
@@ -13,13 +14,27 @@ from sqlalchemy import select
 
 from .config import settings
 from .documents import save_uploads, write_manifest
+from .http_limits import RequestLimits
 from .ingestion import parse_github_url, verify_public_github_repository
 from .models import Feedback, ScanRequest
 from .overview import generate_business_impact, generate_overview
 from .pipeline import execute_scan
 from .rag import index_knowledge
 from .reasoning import model_health
-from .storage import Scan, Session, database_health, init_db, serialize, update_scan
+from .redaction import scrub
+from .runtime import cleanup_orphans, runtime_guard
+from .storage import (
+    ReviewEvent,
+    Scan,
+    Session,
+    database_health,
+    engine,
+    init_db,
+    locked_scan,
+    serialize,
+    update_scan,
+    write_session,
+)
 
 executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="invaria-scan")
 capacity = BoundedSemaphore(6)
@@ -29,17 +44,24 @@ business_impact_lock = Lock()
 
 @asynccontextmanager
 async def lifespan(app):
-    init_db()
-    yield
-    executor.shutdown(wait=True)
+    with runtime_guard(engine):
+        init_db()
+        with Session() as db:
+            active = set(db.scalars(select(Scan.id).where(Scan.status.in_(["queued", "running"]))))
+        cleanup_orphans(settings.data_dir, active)
+        try:
+            yield
+        finally:
+            executor.shutdown(wait=True)
 
 
 app = FastAPI(title="Invaria Security API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(RequestLimits)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver", "api"])
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_methods=["GET", "POST", "PATCH"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -77,9 +99,10 @@ def fixtures():
             ("bola", "Object authorization"),
             ("injection", "SQL injection"),
             ("secrets", "Hardcoded credential"),
+            ("business", "Sensitive payment write"),
         ]
         for variant in ["vulnerable", "fixed"]
-    ]
+    ] + [{"id": "business-controls", "name": "Payment write with unverified control calls"}]
 
 
 async def parse_scan_request(request: Request):
@@ -94,6 +117,7 @@ async def parse_scan_request(request: Request):
             max_fields=30,
             max_part_size=settings.max_document_bytes,
         )
+        request.state.upload_form = form
         try:
             body = ScanRequest.model_validate(
                 {
@@ -121,13 +145,22 @@ async def parse_scan_request(request: Request):
 
 @app.post("/api/scans", status_code=202)
 async def create_scan(request: Request):
+    try:
+        return await _create_scan(request)
+    finally:
+        form = getattr(request.state, "upload_form", None)
+        if form is not None:
+            await form.close()
+
+
+async def _create_scan(request: Request):
     body, uploads = await parse_scan_request(request)
     if body.source == "github":
         try:
             parse_github_url(body.repository)
             verify_public_github_repository(body.repository)
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise HTTPException(422, scrub(str(exc))) from exc
     elif body.repository not in {f["id"] for f in fixtures()}:
         raise HTTPException(422, "Unknown fixture.")
     if not capacity.acquire(blocking=False):
@@ -180,7 +213,7 @@ async def create_scan(request: Request):
 
             shutil.rmtree(uploads_root)
         capacity.release()
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(422, scrub(str(exc))) from exc
     except Exception:
         # This directory belongs to a single UUID scan that has not been queued.
         if uploads_root.exists() and uploads_root.resolve().is_relative_to((settings.data_dir / "uploads").resolve()):
@@ -272,20 +305,55 @@ def create_business_impact(id: str):
 
 @app.patch("/api/scans/{id}/findings/{finding_id}")
 def feedback(id: str, finding_id: str, body: Feedback):
-    with Session.begin() as db:
-        scan = db.get(Scan, id)
+    with write_session() as db:
+        scan = locked_scan(db, id)
         if not scan:
             raise HTTPException(404, "Scan not found.")
         if scan.status != "completed":
             raise HTTPException(409, "Wait for the scan to complete before reviewing findings.")
-        payload = {**scan.payload}
-        findings = [dict(f) for f in payload.get("findings", [])]
+        findings = [dict(f) for f in scan.payload.get("findings", [])]
         finding = next((f for f in findings if f["id"] == finding_id), None)
         if not finding:
             raise HTTPException(404, "Finding not found.")
-        finding["review_status"], finding["review_note"] = body.status, body.note
-        scan.payload = {**payload, "findings": findings}
+        revision = finding.get("review_revision", 0)
+        if body.expected_review_revision is not None and body.expected_review_revision != revision:
+            raise HTTPException(409, "This finding was reviewed elsewhere. Refresh and retry.")
+        before = {key: finding.get(key, "") for key in ("review_status", "review_note")}
+        finding.update(review_status=body.status, review_note=scrub(body.note), review_revision=revision + 1)
+        db.add(ReviewEvent(scan_id=id, finding_id=finding_id, payload=scrub({
+            "before": before, "after": {key: finding[key] for key in ("review_status", "review_note")},
+            "revision": revision + 1,
+        })))
+        scan.payload = {**scan.payload, "findings": findings}
+        from .storage import now
+        scan.updated_at = now()
+
     return finding
+
+
+@app.delete("/api/scans/{id}/documents")
+def delete_documents(id: str):
+    from sqlalchemy import delete
+
+    from .storage import ScanDocument, now
+
+    with overview_lock, business_impact_lock, write_session() as db:
+        scan = locked_scan(db, id)
+        if not scan:
+            raise HTTPException(404, "Scan not found.")
+        if scan.status not in {"completed", "failed"} or any(
+            scan.payload.get(key, {}).get("status") in {"queued", "generating"}
+            for key in ("product_overview", "business_impact_overview")
+        ):
+            raise HTTPException(409, "Wait for this scan's work to finish before deleting context.")
+        db.execute(delete(ScanDocument).where(ScanDocument.scan_id == id))
+        payload = dict(scan.payload)
+        for key in ("product_overview", "business_impact_overview"):
+            payload.pop(key, None)
+        payload["documentation"] = {"trust": "untrusted-hints-only", "documents": [], "business_context": [], "deleted": True}
+        scan.payload = payload
+        scan.updated_at = now()
+    return {"status": "deleted"}
 
 
 @app.get("/api/scans/{id}/export")
@@ -382,6 +450,14 @@ def export_scan(id: str, format: str = "json"):
         ]
         for ev in finding["evidence"]:
             lines += [f"{ev['file']}:{ev['line']}", "", "````text", ev["snippet"], "````", ""]
+    lines += ["## Review notes and audit", ""]
+    for finding in scan.get("findings", []):
+        lines += [f"- {finding['id']}: {finding.get('review_status', 'open')}; revision {finding.get('review_revision', 0)}", finding.get("review_note", ""), ""]
+    # Both exports use the same serialized source; include all caveats and provenance.
+    audit = {key: scan.get(key) for key in ("warnings", "coverage", "rule_coverage", "decisions", "algorithm", "semgrep", "model_status", "llm_runs", "retrieval_modes", "review_history", "analysis_manifest")}
+    audit_text = json.dumps(audit, indent=2, default=str)
+    fence = "`" * max(4, max((len(part) for part in re.findall(r"`+", audit_text)), default=0) + 1)
+    lines += ["## Audit record", "", fence + "json", audit_text, fence, ""]
     lines += ["## Coverage limitations", "", *["- " + x for x in scan.get("limitations", [])]]
     return Response(
         "\n".join(lines),
@@ -398,3 +474,8 @@ def knowledge_index():
         raise HTTPException(
             503, "Vector indexing requires PostgreSQL with pgvector and the EmbeddingGemma model in Ollama."
         ) from exc
+
+
+from .studio_api import studio_router  # noqa: E402
+
+app.include_router(studio_router(executor, capacity, get_scan))

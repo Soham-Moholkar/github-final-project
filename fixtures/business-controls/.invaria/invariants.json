@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "invariants": [
+    {
+      "id": "refund",
+      "route": "PATCH /payments/:id/refund",
+      "fields": [
+        "amount"
+      ],
+      "controls": [
+        "assertRefundAllowed"
+      ],
+      "description": "Named call is declared intent, not proven enforcement."
+    }
+  ]
+}

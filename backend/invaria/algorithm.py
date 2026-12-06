@@ -9,7 +9,7 @@ before the candidate can become a reported finding.
 from collections import Counter
 
 CODE_NAME = "INVARIANT"
-VERSION = "1.0"
+VERSION = "1.1"
 
 # A report must contain a source/control boundary and a concrete affected
 # operation.  A model opinion, RAG document, or business document can never
@@ -95,3 +95,7 @@ def scan_ledger(findings):
         ),
         "policy": "A finding is reported only when its rule-specific source/control and affected-operation evidence gate passes.",
     }
+
+
+def candidate_decision(finding, outcome, reason):
+    return {"finding_id": finding.id, "rule_id": finding.rule_id, "outcome": outcome, "reason": reason, "evidence_ids": [e.id for e in finding.evidence]}

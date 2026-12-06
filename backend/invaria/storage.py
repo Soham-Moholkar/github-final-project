@@ -1,9 +1,12 @@
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, create_engine, delete, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from .config import settings
+from .redaction import scrub
 
 
 def now():
@@ -43,20 +46,65 @@ class ScanDocument(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class ReviewEvent(Base):
+    __tablename__ = "review_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    scan_id: Mapped[str] = mapped_column(ForeignKey("scans.id", ondelete="CASCADE"), index=True)
+    finding_id: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    actor: Mapped[str] = mapped_column(String(40), default="local-reviewer")
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
+class StudioJob(Base):
+    __tablename__ = "studio_jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    scan_id: Mapped[str] = mapped_column(ForeignKey("scans.id"), index=True)
+    baseline_scan_id: Mapped[str | None] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 settings.data_dir.mkdir(parents=True, exist_ok=True)
 engine = create_engine(
     settings.database_url,
-    connect_args={"check_same_thread": False} if settings.database_url.startswith("sqlite") else {},
+    connect_args={"check_same_thread": False, "timeout": 5} if settings.database_url.startswith("sqlite") else {},
     pool_pre_ping=True,
 )
 Session = sessionmaker(engine)
+
+
+@contextmanager
+def write_session():
+    with Session() as db:
+        try:
+            if engine.dialect.name == "sqlite":
+                db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            else:
+                db.begin()
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+
+def locked_scan(db, id):
+    return db.scalar(select(Scan).where(Scan.id == id).with_for_update())
 
 
 def init_db(recover=True):
     Base.metadata.create_all(engine)
     if not recover:
         return
-    with Session.begin() as db:
+    with write_session() as db:
+        for job in db.scalars(select(StudioJob).where(StudioJob.status.in_(["queued", "running"]))):
+            job.status = "failed"
+            job.updated_at = now()
+            job.payload = {**job.payload, "error": "Investigation Studio work interrupted by restart. Submit a new request."}
         # One local worker process. A crash must not leave a permanently running scan.
         for scan in db.scalars(select(Scan).where(Scan.status.in_(["queued", "running"]))):
             scan.status = "failed"
@@ -84,7 +132,11 @@ def serialize(scan, detail=True):
         "updated_at": scan.updated_at.isoformat(),
     }
     if detail:
-        result.update(scan.payload)
+        result.update(scrub(scan.payload))
+        for finding in result.get("findings", []):
+            finding.setdefault("review_revision", 0)
+        with Session() as db:
+            result["review_history"] = [dict(id=e.id, finding_id=e.finding_id, created_at=e.created_at.isoformat(), actor=e.actor, **scrub(e.payload)) for e in db.scalars(select(ReviewEvent).where(ReviewEvent.scan_id == scan.id).order_by(ReviewEvent.created_at, ReviewEvent.id))]
     else:
         result.update(
             {
@@ -97,8 +149,11 @@ def serialize(scan, detail=True):
 
 
 def update_scan(id, **changes):
-    with Session.begin() as db:
-        scan = db.get(Scan, id)
+    with write_session() as db:
+        scan = locked_scan(db, id)
+        if scan is None:
+            raise ValueError("Scan not found")
+        changes = scrub(changes)
         for key in ("status", "stage"):
             if key in changes:
                 setattr(scan, key, changes.pop(key))
@@ -108,9 +163,9 @@ def update_scan(id, **changes):
 
 def replace_scan_documents(scan_id, documents: list[dict]):
     """Save context separately so scanned source and security evidence never include document text."""
-    with Session.begin() as db:
+    with write_session() as db:
         db.execute(delete(ScanDocument).where(ScanDocument.scan_id == scan_id))
-        for document in documents:
+        for document in scrub(documents):
             db.add(
                 ScanDocument(
                     id=document["id"],

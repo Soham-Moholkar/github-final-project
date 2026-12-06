@@ -121,7 +121,7 @@ Applications can declare the critical flows they expect INVARIANT to check in `.
 }
 ```
 
-The policy is versioned alongside the application. INVARIANT matches the route and sensitive fields, then checks whether each explicitly named control marker appears in the resolved handler path. Missing markers strengthen the candidate and appear in its decision ledger. When all declared markers are present, the generic candidate is suppressed and the scan records policy coverage. This means **code presence**, not semantic proof: the next verifier must prove that the controls enforce the declared invariant.
+The policy is versioned alongside the application. INVARIANT matches the route and sensitive fields, then checks whether each explicitly named control marker appears in the resolved handler path. Missing markers strengthen the candidate and appear in its decision ledger. INVARIANT 1.1 retains the candidate even when calls to every declared control are observed. Empty control lists are invalid. Parsed calls are recorded as enforcement unverified; code presence cannot establish semantic proof.
 
 ## Why this can become differentiated
 
@@ -167,5 +167,5 @@ INVARIANT v1 is a strong foundation, not a security certificate. It detects sens
 
 - Existing engine tests: vulnerable and fixed BOLA, injection and credential fixtures; negative controls for comments, strings, user-supplied owner fields, unsafe `OR`, parameterized SQL and secret redaction.
 - New INVARIANT tests: request input is traced across a resolved local helper; identity scope passed to that helper suppresses the BOLA finding.
-- New business-flow tests: direct payment/refund writes are reported; a declared invariant exposes missing controls; all declared markers suppress only the generic candidate.
+- New business-flow tests: direct payment/refund writes are reported; a declared invariant exposes missing controls; all observed calls retain the generic candidate with enforcement explicitly unverified.
 - Static checks: Ruff passes for `backend/invaria` and the new test file.

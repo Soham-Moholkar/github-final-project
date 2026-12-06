@@ -1,23 +1,19 @@
 """Isolate native parsing failures from the HTTP process. Never executes target code."""
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 from .engine import analyze
 from .ingestion import inventory
 from .models import Finding
+from .process import run_bounded
 
 
 def isolated_analysis(root):
-    result = subprocess.run(
+    result = run_bounded(
         [sys.executable, "-m", "invaria.worker", str(root.resolve())],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
         timeout=120,
-        check=False,
     )
     if result.returncode != 0:
         raise ValueError(

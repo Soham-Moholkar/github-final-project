@@ -105,6 +105,9 @@ def ingest(source: str, repository: str, dest: Path) -> tuple[dict[str, str], li
             "injection-fixed",
             "secrets-vulnerable",
             "secrets-fixed",
+            "business-vulnerable",
+            "business-fixed",
+            "business-controls",
         }:
             raise ValueError("Unknown fixture.")
         files, warnings = inventory(FIXTURES / repository)
