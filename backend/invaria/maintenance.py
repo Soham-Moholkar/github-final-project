@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,12 +28,12 @@ def sanitize_database(backup_path):
                     ] for model in (Scan, ScanDocument, ReviewEvent, StudioJob) if inspect(engine).has_table(model.__tablename__)
                 },
             }
-        backup_path.parent.mkdir(parents=True, exist_ok=True)
+        backup_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         encoded = json.dumps(backup, default=lambda value: value.isoformat(), ensure_ascii=True).encode()
-        with backup_path.open("xb") as output:
+        with open(backup_path, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
             output.write(encoded)
             output.flush()
-            __import__("os").fsync(output.fileno())
+            os.fsync(output.fileno())
         init_db(recover=False)
         changed = 0
         with write_session() as db:

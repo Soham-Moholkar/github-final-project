@@ -116,13 +116,25 @@ def execute_scan(id, request):
         if request.use_model and not findings:
             model_status = "no-candidates"
         llm_runs, retrieval_modes = [], set()
+        deadline = perf_counter() + settings.model_job_timeout
+        use_vector = True
+        budget_reported = False
         for finding in findings:
-            guidance, mode = guidance_for(finding)
+            guidance, mode = guidance_for(finding, use_vector=use_vector, timeout=deadline - perf_counter())
+            use_vector = mode == "pgvector"
             retrieval_modes.add(mode)
             finding.references = [{"title": g["title"], "url": g["url"]} for g in guidance]
             if request.use_model and health["reasoning_ready"]:
+                remaining = deadline - perf_counter()
+                if remaining <= 0:
+                    model_status = "partial"
+                    llm_runs.append({"finding_id": finding.id, "status": "skipped", "reason": "time-budget"})
+                    if not budget_reported:
+                        warnings.append("Model review reached its time budget. All static findings were retained.")
+                        budget_reported = True
+                    continue
                 try:
-                    finding.reasoning = reason(finding, guidance, documentation["business_context"])
+                    finding.reasoning = reason(finding, guidance, documentation["business_context"], remaining)
                     llm_runs.append(
                         {"finding_id": finding.id, "status": "accepted", "model": settings.reasoning_model}
                     )

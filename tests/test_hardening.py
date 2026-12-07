@@ -151,9 +151,71 @@ def test_request_timeout_and_disconnect():
         original = settings.request_body_timeout
         settings.request_body_timeout = 0.01
         try:
-            await RequestLimits(app)({"type": "http", "headers": []}, receive, send)
+            await RequestLimits(app)({"type": "http", "method": "POST", "path": "/api/scans", "headers": []}, receive, send)
         finally:
             settings.request_body_timeout = original
         return messages
     assert asyncio.run(exercise(False))[0]["status"] == 408
     assert asyncio.run(exercise(True)) == []
+
+
+def test_worker_does_not_inherit_service_settings(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("INVARIA_API_TOKEN=dot-env-canary")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("INVARIA_API_TOKEN", "environment-canary")
+    code = "from invaria.config import settings; assert settings.api_token == ''; print(settings.max_file_bytes)"
+    result = run_bounded([sys.executable, "-I", "-c", code], worker_env={"INVARIA_MAX_FILE_BYTES": "123"})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "123"
+
+
+def test_production_configuration_has_no_local_fallback():
+    from invaria.config import Settings
+
+    config = Settings(deployment="production", api_token="", semgrep_enabled=False)
+    with pytest.raises(RuntimeError, match="INVARIA_API_TOKEN"):
+        config.validate_deployment()
+    config.api_token = "a" * 40
+    config.database_url = "sqlite:///test.db"
+    with pytest.raises(RuntimeError, match="PostgreSQL"):
+        config.validate_deployment()
+    config.database_url = "postgresql+psycopg://db/invaria"
+    config.allowed_hosts = ["*"]
+    with pytest.raises(RuntimeError, match="INVARIA_ALLOWED_HOSTS"):
+        config.validate_deployment()
+    config.allowed_hosts = ["api"]
+    config.validate_deployment()
+    config.semgrep_enabled = True
+    with pytest.raises(RuntimeError, match="INVARIA_SEMGREP_ENABLED"):
+        config.validate_deployment()
+
+
+def test_markdown_keeps_evidence_and_prose_literal():
+    from invaria.report_markdown import fenced, plain_text
+
+    assert fenced("source\n````\nsource", "text") == "`````text\nsource\n````\nsource\n`````"
+    assert plain_text("[draft] <draft>") == r"\[draft\] \<draft\>"
+
+
+def test_ollama_response_has_wall_clock_and_size_limits(monkeypatch):
+    import asyncio
+
+    import httpx
+    from invaria import reasoning
+
+    class SlowResponse(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await asyncio.sleep(0.2)
+            yield b"{}"
+
+    real_client = httpx.AsyncClient
+    response = httpx.Response(200, stream=SlowResponse())
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real_client(
+        transport=httpx.MockTransport(lambda request: response), **kwargs,
+    ))
+    with pytest.raises(TimeoutError):
+        reasoning.ollama_json("GET", "/api/tags", timeout=0.02)
+
+    response = httpx.Response(200, content=b" " * (2 * 1024 * 1024 + 1))
+    with pytest.raises(ValueError, match="size limit"):
+        reasoning.ollama_json("GET", "/api/tags")

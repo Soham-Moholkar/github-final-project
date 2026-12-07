@@ -51,7 +51,7 @@ def main():
             )
         execute_scan(id, request)
         with Session() as db:
-            result = serialize(db.get(Scan, id))
+            result = serialize(db.get(Scan, id), db)
     output = json.dumps(result, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

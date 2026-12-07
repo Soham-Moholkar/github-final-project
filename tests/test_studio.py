@@ -139,11 +139,8 @@ def test_optional_model_rejection_preserves_deterministic_result(monkeypatch):
     import invaria.studio as studio
     result = investigate(saved("bola-vulnerable"), InvestigationRequest(scan_id="x", question="Can another user access orders?"))
     original = copy.deepcopy(result)
-    class Response:
-        def raise_for_status(self):
-            pass
-        def json(self):
-            return {"message": {"content": '{"explanation":"An unsupported assertion","evidence_ids":["fabricated"]}'}}
-    monkeypatch.setattr(studio.httpx, "post", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(studio, "ollama_json", lambda *args, **kwargs: {
+        "message": {"content": '{"explanation":"An unsupported assertion","evidence_ids":["fabricated"]}'}
+    })
     assert explain(result)["status"] == "unavailable-or-rejected"
     assert result == original

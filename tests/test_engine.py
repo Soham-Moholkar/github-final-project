@@ -178,19 +178,35 @@ def test_github_url():
 
 
 def test_missing_github_repository_has_actionable_message(monkeypatch):
-    class Client:
-        def __init__(self, **_kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def get(self, *_args, **_kwargs):
-            return httpx.Response(404, headers={"X-RateLimit-Remaining": "59"})
-
-    monkeypatch.setattr("invaria.ingestion.httpx.Client", Client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(404)))
+    monkeypatch.setattr("invaria.ingestion.github_client", lambda timeout: client)
     with pytest.raises(ValueError, match="cannot find the public repository owner/missing"):
         verify_public_github_repository("https://github.com/owner/missing")
+
+
+def test_github_snapshot_checks_downloaded_file_against_commit(monkeypatch, tmp_path):
+    import hashlib
+
+    from invaria.ingestion import ingest
+
+    content = b"// reviewed source\n"
+    blob = hashlib.sha1(f"blob {len(content)}\0".encode() + content, usedforsecurity=False).hexdigest()
+    commit = "a" * 40
+
+    def github(request):
+        if request.url.host == "raw.githubusercontent.com":
+            return httpx.Response(200, content=content.replace(b"reviewed", b"modified"))
+        if "/commits/" in request.url.path:
+            return httpx.Response(200, json={"sha": commit})
+        if "/git/trees/" in request.url.path:
+            return httpx.Response(200, json={"tree": [
+                {"path": "index.js", "type": "blob", "mode": "100644", "size": len(content), "sha": blob},
+            ]})
+        return httpx.Response(200, json={"default_branch": "main", "private": False})
+
+    monkeypatch.setattr("invaria.ingestion.github_client", lambda timeout: (
+        httpx.AsyncClient(transport=httpx.MockTransport(github))
+    ))
+    with pytest.raises(ValueError, match="did not match"):
+        ingest("github", "https://github.com/owner/project", tmp_path / "snapshot")
+    assert not (tmp_path / "snapshot/index.js").exists()

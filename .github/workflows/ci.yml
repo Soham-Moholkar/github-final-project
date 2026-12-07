@@ -15,6 +15,7 @@ jobs:
       - run: python -m ruff check backend tests scripts/smoke.py
       - run: python -m pytest -q
       - run: python -m invaria.cli evaluate
+      - run: pipx run --spec pip-audit==2.10.1 pip-audit --disable-pip --no-deps -r requirements.lock
   frontend:
     runs-on: ubuntu-latest
     defaults:

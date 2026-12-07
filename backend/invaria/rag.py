@@ -39,10 +39,10 @@ def index_knowledge():
     return {"mode": "pgvector", "documents": len(GUIDANCE), "model": settings.embedding_model}
 
 
-def guidance_for(finding):
-    if engine.dialect.name == "postgresql":
+def guidance_for(finding, *, use_vector=True, timeout=None):
+    if use_vector and engine.dialect.name == "postgresql":
         try:
-            vector = embed([finding.title + ": " + finding.summary])[0]
+            vector = embed([finding.title + ": " + finding.summary], timeout=timeout)[0]
             with engine.connect() as conn:
                 rows = conn.execute(
                     text(

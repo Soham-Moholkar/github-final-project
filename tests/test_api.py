@@ -147,7 +147,7 @@ def test_product_overview_uses_documents_persists_and_does_not_change_findings(c
     scan = wait_for_scan(client, result.json()["id"])
     calls = []
 
-    def fake_post(url, **kwargs):
+    def fake_post(method, path, **kwargs):
         import json
 
         context = json.loads(kwargs["json"]["messages"][1]["content"])
@@ -155,17 +155,14 @@ def test_product_overview_uses_documents_persists_and_does_not_change_findings(c
         assert context["routes"]
         assert "findings" not in context
         calls.append(context)
-        return type("Response", (), {
-            "raise_for_status": lambda self: None,
-            "json": lambda self: {"message": {"content": json.dumps({
-                "summary": "This test application demonstrates an order lookup workflow.",
-                "activities": ["Look up an order by its identifier."],
-                "document_context": "The document describes customers tracking their own orders.",
-            })}},
-        })()
+        return {"message": {"content": json.dumps({
+            "summary": "This test application demonstrates an order lookup workflow.",
+            "activities": ["Look up an order by its identifier."],
+            "document_context": "The document describes customers tracking their own orders.",
+        })}}
 
     monkeypatch.setattr(overview, "model_health", lambda: {"reasoning_ready": True})
-    monkeypatch.setattr(overview.httpx, "post", fake_post)
+    monkeypatch.setattr(overview, "ollama_json", fake_post)
     assert client.post(f"/api/scans/{scan['id']}/overview").status_code == 202
     for _ in range(100):
         updated = client.get(f"/api/scans/{scan['id']}").json()
@@ -385,3 +382,70 @@ def test_transactional_updates_preserve_parallel_fields(client):
     with Session() as db:
         scan = db.get(Scan, "concurrent-payload")
         assert all(scan.payload[f"field{n}"] == n for n in range(8))
+
+
+def test_token_validation_and_readiness_fail_closed(client, monkeypatch):
+    from invaria import api
+    from sqlalchemy.exc import OperationalError
+
+    monkeypatch.setattr(api.settings, "api_token", "test-only-token")
+    assert client.get("/api/scans").status_code == 401
+    malformed = client.get("/api/scans", headers=[(b"authorization", b"Bearer caf\xe9")])
+    assert malformed.status_code == 401
+    assert malformed.headers["www-authenticate"] == "Bearer"
+    assert malformed.headers["cache-control"] == "no-store"
+    headers = {"Authorization": "Bearer test-only-token"}
+    response = client.post("/api/investigations", headers=headers, json={"scan_id": "id", "question": "q" * 1001})
+    assert response.status_code == 422
+    assert "q" * 1001 not in response.text
+
+    def db_offline():
+        raise OperationalError("SELECT 1", {}, RuntimeError("sensitive connection details"))
+
+    monkeypatch.setattr(api, "database_health", db_offline)
+    readiness = client.get("/api/health", headers=headers)
+    assert readiness.status_code == 503
+    assert "sensitive connection details" not in readiness.text
+
+
+def test_github_preflight_runs_off_event_loop(client, monkeypatch):
+    import asyncio
+
+    import httpx
+    from invaria import api
+
+    def unavailable(repository):
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        raise httpx.ConnectError("provider offline")
+
+    monkeypatch.setattr(api, "verify_public_github_repository", unavailable)
+    before = len(client.get("/api/scans").json())
+    response = client.post("/api/scans", json={"repository": "https://github.com/owner/project"})
+    assert response.status_code == 503
+    assert len(client.get("/api/scans").json()) == before
+
+
+def test_deleting_context_clears_derived_model_text_and_keeps_source_evidence(client):
+    from invaria.storage import update_scan
+
+    response = client.post(
+        "/api/scans", data={"source": "fixture", "repository": "bola-vulnerable"},
+        files={"documents": ("confidential-brief.md", b"Private context for review", "text/markdown")},
+    )
+    scan_id = response.json()["id"]
+    scan = wait_for_scan(client, scan_id)
+    findings = scan["findings"]
+    update_scan(
+        scan_id, findings=[{**findings[0], "reasoning": {"explanation": "Private context for review"}}],
+        llm_runs=[{"finding_id": findings[0]["id"], "status": "accepted"}],
+        warnings=["Source coverage warning", "Could not extract confidential-brief.md: unreadable"],
+    )
+    url = f"/api/scans/{scan_id}"
+    assert client.delete(f"{url}/documents").status_code == 200
+    report = client.get(f"{url}/export")
+    assert report.json()["findings"] == findings
+    assert report.json()["warnings"] == ["Source coverage warning"]
+    assert report.json()["llm_runs"][0]["context_status"] == "deleted"
+    assert "Private context for review" not in report.text
+    assert "confidential-brief.md" not in report.text

@@ -62,7 +62,7 @@ docker compose up --build -d
 
 The API image includes Semgrep CE in a separate Python environment. Ollama runs on the host and is reached through `host.docker.internal`. After models are downloaded, index guidance through port 8001. Docker binds published ports to loopback, runs the scanner as an unprivileged user, drops capabilities and limits its resources. `docker compose down` stops containers while preserving database volumes.
 
-Local and Docker APIs can run concurrently on their different ports, but **point only one API worker at a given database**. This MVP uses one in-process worker with a bounded queue. Startup marks interrupted jobs failed; it does not resume a job after a crash. Do not scale to multiple API workers until there is a durable queue/lease mechanism.
+Local and Docker APIs can run concurrently on their different ports. **Use one API worker per database.** The bounded in-process queue marks interrupted jobs as failed on restart. Submit those jobs again from the workspace.
 
 ## Try the complete flow
 
@@ -137,13 +137,21 @@ The engine is **not a complete interprocedural taint or state-machine analyzer**
 
 `static-evidence-verified` means file locations and snippets match the source snapshot. Model JSON and evidence IDs (plus explicit file:line citations) are checked. **Model prose is advisory and still needs human review.** Rule confidence is a fixed heuristic, not a calibrated probability. Findings are potential weaknesses, not dynamically demonstrated exploits. No generated patch, exploit execution, automatic PR, OAuth, organization accounts, GitHub App or multi-tenant deployment is included in this Week 1 scope.
 
-## Before deployment beyond a trusted workstation
+## Private hosted deployment
 
-The current user model is one trusted local developer. It has origin and host checks, loopback port binding, optional bearer-token enforcement, and bounded ingestion, but no sign-in or organization isolation. Do not publish it as a multi-user service. Add application authentication, a same-origin authenticated proxy, durable jobs, authorization per scan and hardened execution isolation first. The optional API token is server configuration; the default Next.js rewrite does not inject a token for the browser.
+Use one instance per trusted operator. `INVARIA_DEPLOYMENT=production` requires PostgreSQL, a bearer token, an exact hostname allowlist, and the built-in scanner. It disables Swagger and OpenAPI. `/api/health` uses the same bearer token and returns 503 when the database probe fails.
+
+1. Build the API image with `docker build --build-arg INVARIA_INSTALL_SEMGREP=false -t invaria-api .`. Set `INVARIA_SEMGREP_ENABLED=false` at runtime. The optional local Semgrep CLI currently pins or constrains dependencies with published advisories, including wcmatch. Keep that extra out of the hosted image until compatible fixes are available.
+2. Set `INVARIA_DATABASE_URL` to a PostgreSQL URL using the `postgresql+psycopg` driver and a dedicated database role. Configure trusted database TLS as required by your host. Give the database persistent encrypted storage, schedule backups, and verify a restore before going live. Use a session connection for the ownership lock. Provision the `vector` extension with a database administrator if using vector retrieval.
+3. Generate the token with `python -c 'import secrets; print(secrets.token_urlsafe(32))'` and supply it through the deployment's secret store as `INVARIA_API_TOKEN`. Set `INVARIA_ALLOWED_HOSTS` to the JSON list of actual upstream API hostnames, such as `["api"]`. Set `INVARIA_CORS_ORIGINS` to the dashboard's external HTTPS origin as a JSON list, such as `["https://invaria.example.com"]`.
+4. Keep the API, dashboard, database, and Ollama on private interfaces. Place a TLS ingress with operator authentication in front of the dashboard. The ingress should validate operator access, replace the incoming `Authorization` header with the service bearer token for `/api/` routes, and preserve the browser's `Origin`. The dashboard forwards those headers to `INVARIA_API_URL`. Keep the bearer out of browser configuration, logs, and URLs. Set request time, connection, and upload limits at the ingress and configure authenticated readiness checks.
+5. Run one API worker, using a private writable data directory and temporary storage with disk, process, memory, and CPU limits. Restrict outbound access to the GitHub API and raw-content hosts, PostgreSQL, and the chosen model provider. Keep the database role, ingress, and scanner isolated from other workloads. Monitor disk usage, provider failures, and interrupted jobs.
+
+The local Compose file uses development credentials and loopback ports. Shared or public hosting requires per-user authentication and scan authorization, a durable job runner with safe retries, and a dedicated filesystem and network sandbox for native parsers. Current subprocess protections bound time, output and memory and limit inherited credentials. The parsers still run under the service identity.
 
 ## Next milestones
 
-See `docs/ROADMAP.md` for the next test gates and `docs/VALIDATION.md` for the verified state of this implementation. The supplied blueprint is retained unchanged.
+See [the roadmap](docs/ROADMAP.md) for future delivery gates and [MVP fixes](docs/MVP_FIXES.md) for verification and operating limits.
 
 ## MVP correctness and reliability
 

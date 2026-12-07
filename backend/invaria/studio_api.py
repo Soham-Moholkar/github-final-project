@@ -3,17 +3,18 @@
 import json
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy import select
 
 from .models import ComparisonRequest, InvestigationRequest
 from .redaction import scrub
-from .storage import StudioJob, now, write_session
+from .report_markdown import fenced, plain_text
+from .storage import Session, StudioJob, now, write_session
 from .studio import compare_scans, comparison_preconditions, explain, investigate
 
 
-def studio_router(executor, capacity, get_scan):
+def studio_router(capacity, get_scan):
     router = APIRouter()
 
     def completed(id):
@@ -22,7 +23,7 @@ def studio_router(executor, capacity, get_scan):
             raise HTTPException(409, "Wait for the source scan to complete.")
         return scan
 
-    def enqueue(kind, request, candidate_id, baseline_id=None):
+    def enqueue(executor, kind, request, candidate_id, baseline_id=None):
         scan = completed(candidate_id)
         baseline = completed(baseline_id) if baseline_id else None
         if baseline is not None:
@@ -73,7 +74,7 @@ def studio_router(executor, capacity, get_scan):
             job.payload = {**job.payload, **scrub(payload)}
 
     def read(identifier, kind):
-        with write_session() as db:
+        with Session() as db:
             job = db.get(StudioJob, identifier)
             if not job or job.kind != kind:
                 raise HTTPException(404, "Studio result not found.")
@@ -89,20 +90,21 @@ def studio_router(executor, capacity, get_scan):
             raise HTTPException(422, "Export format must be json or markdown.")
         text = json.dumps(job, indent=2)
         if format == "markdown":
-            fence = "`" * (max((len(x) for x in __import__("re").findall(r"`+", text)), default=3) + 1)
-            result = job["result"]
-            text = f"# Invaria {kind}\n\n" + result.get("summary", "Comparison of saved static-analysis results.") + "\n\nStatic evidence does not establish runtime execution or exploitability.\n\n" + fence + "json\n" + text + "\n" + fence + "\n"
+            summary = plain_text(job["result"].get("summary", "Comparison of saved static-analysis results."))
+            text = (f"# Invaria {kind}\n\n{summary}\n\n"
+                    "Static evidence does not establish runtime execution or exploitability.\n\n"
+                    + fenced(text, "json") + "\n")
         return Response(text, media_type="application/json" if format == "json" else "text/markdown",
                         headers={"Content-Disposition": f'attachment; filename="invaria-{kind}-{identifier}.{"json" if format == "json" else "md"}"'})
 
     @router.post("/api/investigations", status_code=202)
-    def create_investigation(body: InvestigationRequest):
-        return enqueue("investigation", body, body.scan_id, body.baseline_scan_id)
+    def create_investigation(body: InvestigationRequest, request: Request):
+        return enqueue(request.app.state.executor, "investigation", body, body.scan_id, body.baseline_scan_id)
 
     @router.get("/api/scans/{id}/studio-jobs")
     def history(id: str):
         get_scan(id)
-        with write_session() as db:
+        with Session() as db:
             return [{"id": job.id, "kind": job.kind, "status": job.status, "created_at": job.created_at.isoformat(),
                      "question": scrub(job.payload.get("request", {}).get("question", "Scan comparison"))}
                     for job in db.scalars(select(StudioJob).where(StudioJob.scan_id == id).order_by(StudioJob.created_at.desc()).limit(20))]
@@ -116,8 +118,8 @@ def studio_router(executor, capacity, get_scan):
         return export(id, "investigation", format)
 
     @router.post("/api/comparisons", status_code=202)
-    def create_comparison(body: ComparisonRequest):
-        return enqueue("comparison", body, body.candidate_scan_id, body.baseline_scan_id)
+    def create_comparison(body: ComparisonRequest, request: Request):
+        return enqueue(request.app.state.executor, "comparison", body, body.candidate_scan_id, body.baseline_scan_id)
 
     @router.get("/api/comparisons/{id}")
     def get_comparison(id: str):

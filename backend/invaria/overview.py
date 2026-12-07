@@ -2,14 +2,14 @@
 
 import json
 import logging
+from time import monotonic
 from typing import Annotated
 
-import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from .config import settings
-from .reasoning import model_health
+from .reasoning import model_health, ollama_json
 from .redaction import scrub
 from .storage import Scan, ScanDocument, Session, update_scan
 
@@ -86,10 +86,8 @@ def generate_overview(id):
             scan = db.get(Scan, id)
             documents = db.scalars(select(ScanDocument).where(ScanDocument.scan_id == id)).all()
             context = scrub(overview_context(scan, documents))
-        response = httpx.post(
-            settings.ollama_url + "/api/chat",
-            timeout=settings.model_timeout,
-            trust_env=False,
+        response = ollama_json(
+            "POST", "/api/chat",
             json={
                 "model": settings.reasoning_model,
                 "stream": False,
@@ -114,8 +112,7 @@ def generate_overview(id):
                 "options": {"temperature": 0, "num_predict": 650, "num_ctx": 8192},
             },
         )
-        response.raise_for_status()
-        overview = ProductOverview.model_validate_json(response.json()["message"]["content"])
+        overview = ProductOverview.model_validate_json(response["message"]["content"])
         update_scan(id, product_overview={
             "status": "ready", **overview.model_dump(),
             "model": settings.reasoning_model,
@@ -146,10 +143,10 @@ def business_impact_context(scan, documents):
             "summary": finding.get("summary", ""),
             "reported_impact": finding.get("impact", ""),
             "invariant": {
-                "hypothesis": finding.get("algorithm", {}).get("hypothesis", ""),
-                "risk_signals": finding.get("algorithm", {}).get("risk_signals", []),
-                "unresolved_conditions": finding.get("algorithm", {}).get("unresolved_conditions", []),
-                "policy_coverage": finding.get("algorithm", {}).get("policy", {}).get("coverage", ""),
+                "hypothesis": (finding.get("algorithm") or {}).get("hypothesis", ""),
+                "risk_signals": (finding.get("algorithm") or {}).get("risk_signals", []),
+                "unresolved_conditions": (finding.get("algorithm") or {}).get("unresolved_conditions", []),
+                "policy_coverage": (finding.get("algorithm") or {}).get("policy", {}).get("coverage", ""),
             },
         }
         for finding in scan.payload.get("findings", [])[:100]
@@ -167,6 +164,7 @@ def generate_business_impact(id):
             documents = db.scalars(select(ScanDocument).where(ScanDocument.scan_id == id)).all()
             context = scrub(business_impact_context(scan, documents))
         impacts = []
+        deadline = monotonic() + settings.model_job_timeout
         findings = context["findings"]
         # A large structured response is unreliable on a compact local model.
         # Keep each request small, validate its IDs, then assemble the scan-wide
@@ -179,10 +177,8 @@ def generate_business_impact(id):
                 "documents": context["documents"],
                 "findings": batch,
             }
-            response = httpx.post(
-                settings.ollama_url + "/api/chat",
-                timeout=settings.model_timeout,
-                trust_env=False,
+            response = ollama_json(
+                "POST", "/api/chat", timeout=deadline - monotonic(),
                 json={
                     "model": settings.reasoning_model,
                     "stream": False,
@@ -206,18 +202,15 @@ def generate_business_impact(id):
                     "options": {"temperature": 0, "num_predict": 700, "num_ctx": 8192},
                 },
             )
-            response.raise_for_status()
-            batch_overview = BusinessImpactChunk.model_validate_json(response.json()["message"]["content"])
+            batch_overview = BusinessImpactChunk.model_validate_json(response["message"]["content"])
             expected_ids = {finding["finding_id"] for finding in batch}
             returned_ids = {item.finding_id for item in batch_overview.impacts}
             if returned_ids != expected_ids or len(batch_overview.impacts) != len(expected_ids):
                 raise ValueError("Model did not return one business impact for every finding in a batch.")
             impacts.extend(batch_overview.impacts)
 
-        summary_response = httpx.post(
-            settings.ollama_url + "/api/chat",
-            timeout=settings.model_timeout,
-            trust_env=False,
+        summary_response = ollama_json(
+            "POST", "/api/chat", timeout=deadline - monotonic(),
             json={
                 "model": settings.reasoning_model,
                 "stream": False,
@@ -237,9 +230,8 @@ def generate_business_impact(id):
                 "options": {"temperature": 0, "num_predict": 280, "num_ctx": 8192},
             },
         )
-        summary_response.raise_for_status()
         impact_overview = BusinessImpactOverview(
-            summary=BusinessImpactSummary.model_validate_json(summary_response.json()["message"]["content"]).summary,
+            summary=BusinessImpactSummary.model_validate_json(summary_response["message"]["content"]).summary,
             impacts=impacts,
         )
         update_scan(id, business_impact_overview={

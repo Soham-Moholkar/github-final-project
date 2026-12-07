@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from ctypes import wintypes
@@ -49,7 +50,17 @@ def windows_job(process, memory):
 
 
 def run_bounded(command, *, timeout=120, stdout_limit=32 * 1024 * 1024,
-                stderr_limit=64 * 1024, memory=1024 * 1024 * 1024):
+                stderr_limit=64 * 1024, memory=1024 * 1024 * 1024, worker_env=None):
+    # Native parsers need the platform and toolchain environment, not service secrets.
+    inherited = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT")
+    environment = {key: os.environ[key] for key in inherited if key in os.environ}
+    environment.update(worker_env or {})
+    with tempfile.TemporaryDirectory(prefix="invaria-worker-") as directory:
+        environment.update(HOME=directory, USERPROFILE=directory, TMPDIR=directory, TEMP=directory, TMP=directory)
+        return _run_bounded(command, timeout, stdout_limit, stderr_limit, memory, directory, environment)
+
+
+def _run_bounded(command, timeout, stdout_limit, stderr_limit, memory, directory, environment):
     # The bootstrap cannot launch the requested command until the parent attaches
     # the Job Object. On Unix it establishes RLIMIT_AS before launching the child.
     bootstrap = (
@@ -58,8 +69,9 @@ def run_bounded(command, *, timeout=120, stdout_limit=32 * 1024 * 1024,
         + "p=subprocess.Popen(sys.argv[1:],stdin=subprocess.DEVNULL); sys.exit(p.wait())"
     )
     process = subprocess.Popen(
-        [sys.executable, "-c", bootstrap, *map(str, command)],
+        [sys.executable, "-I", "-c", bootstrap, *map(str, command)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cwd=directory, env=environment,
         start_new_session=os.name != "nt",
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )

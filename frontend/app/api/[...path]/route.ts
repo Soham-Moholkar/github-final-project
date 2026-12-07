@@ -1,20 +1,31 @@
-// A streaming proxy: enforce the same body cap before forwarding multipart data.
+// Bound request bodies before forwarding them to the API.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-const LIMIT = 27_000_000;
+const MULTIPART_LIMIT = 27_000_000;
+const JSON_LIMIT = 64 * 1024;
+
+function errorResponse(detail: string, status: number) {
+  return Response.json({ detail }, { status, headers: { 'cache-control': 'no-store' } });
+}
 
 async function proxy(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   if (path.some(part => part === '..' || part === '.' || /[\\/]/.test(part))) {
-    return Response.json({ detail: 'Invalid API path.' }, { status: 400 });
+    return errorResponse('Invalid API path.', 400);
   }
+  const mediaType = request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+  const isUpload = request.method === 'POST' && path.join('/') === 'scans' && mediaType === 'multipart/form-data';
+  const limit = isUpload ? MULTIPART_LIMIT : JSON_LIMIT;
   const declared = request.headers.get('content-length');
-  if (declared && (!/^\d+$/.test(declared) || Number(declared) > LIMIT)) {
-    return Response.json({ detail: 'Request exceeds 27 MB limit.' }, { status: 413 });
+  if (declared !== null && !/^\d+$/.test(declared)) {
+    return errorResponse('Invalid content length.', 400);
+  }
+  if (declared !== null && Number(declared) > limit) {
+    return errorResponse('Request body exceeds its size limit.', 413);
   }
   const controller = new AbortController();
-  const abort = () => controller.abort();
-  request.signal.addEventListener('abort', abort, { once: true });
+  const upstreamDeadline = AbortSignal.timeout(90_000);
+  const signal = AbortSignal.any([request.signal, controller.signal, upstreamDeadline]);
   let size = 0;
   let failure = 0;
   const bodyTimer = request.body ? setTimeout(() => {
@@ -32,11 +43,11 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
           return;
         }
         size += next.value.byteLength;
-        if (size > LIMIT) {
+        if (size > limit) {
           failure = 413;
-          await reader.cancel();
-          stream.error(new Error('Request exceeds body limit.'));
           controller.abort();
+          stream.error(new Error('Request exceeds body limit.'));
+          await reader.cancel();
           return;
         }
         stream.enqueue(next.value);
@@ -57,20 +68,22 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
   const target = `${base}/api/${path.map(encodeURIComponent).join('/')}${new URL(request.url).search}`;
   try {
     const upstream = await fetch(target, {
-      method: request.method, headers, body, signal: controller.signal,
+      method: request.method, headers, body, signal,
       redirect: 'manual', cache: 'no-store', duplex: 'half',
     } as RequestInit & { duplex: 'half' });
     const responseHeaders = new Headers();
-    for (const name of ['content-type', 'content-disposition', 'cache-control', 'x-content-type-options']) {
+    for (const name of ['content-type', 'content-disposition', 'cache-control', 'x-content-type-options', 'www-authenticate']) {
       const value = upstream.headers.get(name);
       if (value) responseHeaders.set(name, value);
     }
     return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
   } catch {
-    return Response.json({ detail: failure === 413 ? 'Request exceeds 27 MB limit.' : failure === 408 ? 'Request body timed out.' : 'API request could not complete.' }, { status: failure || 502 });
+    if (failure === 413) return errorResponse('Request body exceeds its size limit.', 413);
+    if (failure === 408) return errorResponse('Request body timed out.', 408);
+    if (upstreamDeadline.aborted) return errorResponse('API request timed out.', 504);
+    return errorResponse('API request could not complete.', 502);
   } finally {
     clearTimeout(bodyTimer);
-    request.signal.removeEventListener('abort', abort);
   }
 }
 

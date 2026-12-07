@@ -108,6 +108,14 @@ Source/reference checks, local model commentary and human review are displayed
 separately. Production accounts, tenant authorization, durable recovery,
 state-machine reasoning and authentic PKT decoding still need separate work.
 
+## Backend hardening follow-up
+
+- Scan admissions are bounded before parsing uploads or reaching GitHub. The API and dashboard cap ordinary request bodies at 64 KiB and keep the existing multipart limit. GitHub replies are bounded by time and size, and downloaded source is checked against commit blob hashes before parsing.
+- Optional model requests have a wall-clock deadline and response cap. A separate model-work budget bounds a full scan or business-impact job. Static findings stay available when review is incomplete.
+- Deleting document context clears persisted document-derived model commentary and extraction warnings along with document records and product/business summaries. Source evidence and review history remain available. Existing backups and exported copies keep their original contents.
+- Parsers receive an allowlist of environment variables and work from private temporary directories. Logical backups use owner-only file permissions on POSIX. Markdown export quotes untrusted prose and encloses source snippets in fences sized for their content.
+- For authenticated single-operator operation, see the [private hosted deployment guide](../README.md#private-hosted-deployment). Test the intended ingress and recovery procedure before relying on the service.
+
 ## Verified results, 6 December 2026
 
 | Check | Result |

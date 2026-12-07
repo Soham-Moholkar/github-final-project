@@ -14,6 +14,11 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
+from anyio import open_file
+from docx.opc.exceptions import PackageNotFoundError
+from lxml.etree import XMLSyntaxError
+from pypdf.errors import PdfReadError
+
 from .config import settings
 from .process import run_bounded
 from .redaction import redact, scrub
@@ -36,7 +41,7 @@ class SavedDocument:
 
 def safe_document_name(name: str | None) -> tuple[str, str]:
     candidate = PurePosixPath((name or "").replace("\\", "/")).name.strip()
-    if not candidate or candidate in {".", ".."} or "\x00" in candidate:
+    if not candidate or candidate in {".", ".."} or any(ord(char) < 32 for char in candidate):
         raise ValueError("Each uploaded document needs a valid filename.")
     extension = Path(candidate).suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
@@ -48,7 +53,7 @@ def safe_document_name(name: str | None) -> tuple[str, str]:
 async def save_uploads(files, destination: Path) -> list[SavedDocument]:
     if len(files) > settings.max_documents:
         raise ValueError(f"Upload at most {settings.max_documents} documents per analysis.")
-    destination.mkdir(parents=True, exist_ok=True)
+    destination.mkdir(parents=True, exist_ok=True, mode=0o700)
     total = 0
     saved = []
     try:
@@ -58,7 +63,7 @@ async def save_uploads(files, destination: Path) -> list[SavedDocument]:
             path = destination / f"{document_id}{extension}"
             digest = hashlib.sha256()
             size = 0
-            with path.open("xb") as output:
+            async with await open_file(path, "xb") as output:
                 while chunk := await upload.read(64 * 1024):
                     size += len(chunk)
                     total += len(chunk)
@@ -67,7 +72,7 @@ async def save_uploads(files, destination: Path) -> list[SavedDocument]:
                     if total > settings.max_document_total_bytes:
                         raise ValueError("Uploaded documents exceed the combined 25 MB limit.")
                     digest.update(chunk)
-                    output.write(chunk)
+                    await output.write(chunk)
             await upload.close()
             saved.append(
                 SavedDocument(
@@ -90,7 +95,7 @@ def strip_control_characters(value: str) -> str:
 
 
 def normalize_text(value: str) -> str:
-    value = strip_control_characters(value).replace("\r\n", "\n").replace("\r", "\n")
+    value = strip_control_characters(value.replace("\r\n", "\n").replace("\r", "\n"))
     value = re.sub(r"[ \t]+", " ", value)
     value = re.sub(r"\n{3,}", "\n\n", value)
     return redact(value.strip())[: settings.max_document_characters]
@@ -153,7 +158,7 @@ def extract_text(path: Path, extension: str) -> str:
         result = run_bounded([tool, str(path)], timeout=20, stdout_limit=8 * 1024 * 1024, memory=768 * 1024 * 1024)
         if result.returncode != 0:
             raise ValueError("Could not read this legacy Word document. Convert it to .docx and retry.")
-        return normalize_text(result.stdout.decode("utf-8", errors="replace"))
+        return normalize_text(result.stdout)
     raise ValueError("Unsupported document type.")
 
 
@@ -180,7 +185,7 @@ def extract_saved_documents(root: Path) -> list[dict]:
                     "content": text,
                 }
             )
-        except (OSError, UnicodeError, ValueError, zipfile.BadZipFile) as exc:
+        except (OSError, ValueError, zipfile.BadZipFile, PdfReadError, PackageNotFoundError, XMLSyntaxError) as exc:
             record.update(
                 {
                     "status": "unreadable",
@@ -188,7 +193,7 @@ def extract_saved_documents(root: Path) -> list[dict]:
                     "headings": [],
                     "excerpt": "",
                     "content": "",
-                    "error": str(exc),
+                    "error": str(exc) if isinstance(exc, ValueError) else "The document could not be read.",
                 }
             )
         documents.append(record)
@@ -205,9 +210,10 @@ def process_documents(root: Path) -> list[dict]:
         return []
     try:
         result = run_bounded(
-            [sys.executable, "-m", "invaria.documents", "--worker", str(root.resolve())],
+            [sys.executable, "-I", "-m", "invaria.documents", "--worker", str(root.resolve())],
             timeout=settings.document_timeout, stdout_limit=8 * 1024 * 1024,
             memory=768 * 1024 * 1024,
+            worker_env={"INVARIA_MAX_DOCUMENT_CHARACTERS": str(settings.max_document_characters)},
         )
         if result.returncode != 0:
             raise ValueError("Document worker failed")

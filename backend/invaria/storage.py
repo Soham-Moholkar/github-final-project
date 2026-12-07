@@ -68,10 +68,15 @@ class StudioJob(Base):
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
-settings.data_dir.mkdir(parents=True, exist_ok=True)
+settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+connect_args = {}
+if settings.database_url.startswith("sqlite"):
+    connect_args = {"check_same_thread": False, "timeout": 5}
+elif settings.database_url.startswith("postgresql"):
+    connect_args = {"connect_timeout": 5}
 engine = create_engine(
     settings.database_url,
-    connect_args={"check_same_thread": False, "timeout": 5} if settings.database_url.startswith("sqlite") else {},
+    connect_args=connect_args,
     pool_pre_ping=True,
 )
 Session = sessionmaker(engine)
@@ -109,6 +114,7 @@ def init_db(recover=True):
         for scan in db.scalars(select(Scan).where(Scan.status.in_(["queued", "running"]))):
             scan.status = "failed"
             scan.stage = "interrupted"
+            scan.updated_at = now()
             scan.payload = {**scan.payload, "error": "Scan interrupted by service restart. Start a new scan."}
         for scan in db.scalars(select(Scan).where(Scan.status == "completed")):
             if scan.payload.get("product_overview", {}).get("status") in {"queued", "generating"}:
@@ -121,7 +127,7 @@ def init_db(recover=True):
                 }}
 
 
-def serialize(scan, detail=True):
+def serialize(scan, db, detail=True):
     result = {
         "id": scan.id,
         "repository": scan.repository,
@@ -135,16 +141,21 @@ def serialize(scan, detail=True):
         result.update(scrub(scan.payload))
         for finding in result.get("findings", []):
             finding.setdefault("review_revision", 0)
-        with Session() as db:
-            result["review_history"] = [dict(id=e.id, finding_id=e.finding_id, created_at=e.created_at.isoformat(), actor=e.actor, **scrub(e.payload)) for e in db.scalars(select(ReviewEvent).where(ReviewEvent.scan_id == scan.id).order_by(ReviewEvent.created_at, ReviewEvent.id))]
+        history = db.scalars(
+            select(ReviewEvent).where(ReviewEvent.scan_id == scan.id).order_by(ReviewEvent.created_at, ReviewEvent.id)
+        )
+        result["review_history"] = [
+            dict(id=e.id, finding_id=e.finding_id, created_at=e.created_at.isoformat(), actor=e.actor, **scrub(e.payload))
+            for e in history
+        ]
     else:
-        result.update(
+        result.update(scrub(
             {
                 k: v
                 for k, v in scan.payload.items()
                 if k in {"summary", "coverage", "commit", "error", "model_status"}
             }
-        )
+        ))
     return result
 
 
