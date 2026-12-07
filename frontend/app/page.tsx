@@ -1,45 +1,108 @@
+import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, ArrowUpRight, BadgeCheck, Building2, GitBranch, Landmark, ScanLine, ShoppingCart, Sparkles } from 'lucide-react';
-import { ProductPreview } from '@/components/site/product-preview';
+import { ArrowUpRight } from 'lucide-react';
 import { Cta } from '@/components/site/cta';
+import { LandingHero } from '@/components/site/landing-hero';
 
-const differentiators = [
-  ['01', 'Reason about product rules.', 'INVARIANT looks for request-controlled changes to sensitive values and states—the operations your customers, revenue, and product promises depend on.'],
-  ['02', 'Keep every claim inspectable.', 'Potential risks stay connected to the route, operation, evidence gate, assumptions, and controls a reviewer can actually inspect.'],
-  ['03', 'Explain the consequence clearly.', 'Local Gemma translates evidence into advisory business context. It never turns a possibility into proof.'],
+const capabilities = [
+  ['2', 'Review views'],
+  ['2,000', 'Source files per scan'],
+  ['10', 'Optional context documents'],
+  ['2', 'Report formats'],
+];
+
+const workflow = [
+  ['Map the operation', 'Follow supported routes from request inputs to lookups and mutations.'],
+  ['Check the evidence', 'INVARIANT checks whether the route, operation, and controls support the candidate.'],
+  ['Review the impact', 'Use the business view to understand the consequence and the technical view to inspect the source.'],
 ];
 
 const audiences = [
-  { icon: Sparkles, title: 'AI-built SaaS', text: 'Move quickly without losing sight of tenant boundaries, ownership, and server-side rules.' },
-  { icon: ShoppingCart, title: 'Commerce & marketplaces', text: 'Review the sensitive paths around discounts, inventory, orders, refunds, and account balances.' },
-  { icon: Landmark, title: 'Regulated products', text: 'Give security and product reviewers one evidence trail for the business operations that matter.' },
+  ['SaaS teams', 'Review roles, ownership, and tenant boundaries in the routes that access customer data.'],
+  ['Commerce and marketplaces', 'Trace changes to prices, inventory, order status, payments, and refunds.'],
+  ['Regulated products', 'Give engineering, product, and security reviewers the same record of the evidence.'],
 ];
 
 export default function LandingPage() {
-  return <main id="main-content" className="marketing-page">
-    <section className="landing-hero dark-section">
-      <div className="hero-grid" aria-hidden="true" />
-      <div className="hero-copy">
-        <span className="release-pill"><span /> INVARIANT-POWERED BUSINESS RISK REVIEW</span>
-        <h1>Protect the business logic that makes your <span>product work.</span></h1>
-        <p>Invaria connects observed code paths to the product operations they could affect, then gives every reviewer the evidence needed to make a confident call.</p>
-        <div className="hero-actions"><Link href="/workspace?lens=business" className="button button-primary">Try the local preview <ArrowUpRight size={18} /></Link><Link href="/invariant" className="button button-dark-outline">Meet INVARIANT <ArrowRight size={17} /></Link></div>
-        <small>Evidence-first. Local model. Human-reviewed.</small>
+  return (
+    <main id="main-content" className="marketing-page landing-page">
+      <LandingHero />
+
+      <section id="finding-example" className="landing-evidence dark-section" aria-labelledby="finding-title">
+        <div className="editorial-container landing-evidence-layout">
+          <div className="landing-evidence-copy" data-reveal>
+            <p className="editorial-label">Example from a bundled fixture</p>
+            <h2 id="finding-title">Where a refund amount comes from.</h2>
+            <p>A request value reaches a payment update. Invaria flags that path so a reviewer can check which server-side rules control the amount.</p>
+            <div className="evidence-readout">
+              <span className="readout-rule">BFL001</span>
+              <code>PATCH /payments/:id/refund</code>
+              <code className="readout-source">routes.ts:4 <mark>req.body.amount</mark></code>
+            </div>
+            <Link href="/invariant" className="editorial-text-link">Explore INVARIANT <ArrowUpRight size={16} /></Link>
+          </div>
+          <Image
+            src="/images/evidence-detail.webp"
+            alt="A highlighted evidence path on a code graph, shown close up on a monitor."
+            className="landing-detail-image"
+            data-reveal
+            width={1448}
+            height={1086}
+            sizes="(max-width: 800px) 100vw, 58vw"
+          />
+        </div>
+      </section>
+
+      <dl className="editorial-container scan-specs" aria-label="Scan capabilities">
+        {capabilities.map(([value, label]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <section id="workflow" className="editorial-container landing-workflow" aria-labelledby="workflow-title">
+        <div data-reveal>
+          <h2 id="workflow-title">From a scan to a decision.</h2>
+          <p>Business context explains what could be affected. Source evidence gives reviewers a place to start.</p>
+          <Link href="/product" className="editorial-text-link">See the product <ArrowUpRight size={16} /></Link>
+        </div>
+        <ol>
+          {workflow.map(([title, description]) => (
+            <li key={title} data-reveal>
+              <h3>{title}</h3>
+              <p>{description}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="audience-editorial" aria-labelledby="audience-title">
+        <div className="editorial-container audience-editorial-layout">
+          <Image
+            src="/images/review-team.webp"
+            alt="Two engineers reviewing a highlighted source path on a monitor."
+            data-reveal
+            width={1448}
+            height={1086}
+            sizes="(max-width: 800px) 100vw, 50vw"
+          />
+          <div data-reveal>
+            <h2 id="audience-title">Review the rules your product depends on.</h2>
+            <dl>
+              {audiences.map(([title, description]) => (
+                <div key={title}><dt>{title}</dt><dd>{description}</dd></div>
+              ))}
+            </dl>
+            <Link href="/customers" className="editorial-text-link">Find your use case <ArrowUpRight size={16} /></Link>
+          </div>
+        </div>
+      </section>
+
+      <div className="editorial-container">
+        <Cta title="Review your first repository." />
       </div>
-      <div className="hero-preview"><ProductPreview /></div>
-      <div className="hero-bottom"><span>FROM CODE PATH TO BUSINESS CONSEQUENCE</span><span>Designed for people who ship product <ArrowRight size={14} /></span></div>
-    </section>
-
-    <section className="technology-strip" aria-label="Invaria capabilities"><span>BUILT FOR A REVIEW THAT CONNECTS</span><div><GitBranch size={21} /> Source paths</div><div><ScanLine size={21} /> Evidence gates</div><div><span className="tech-monogram">◇</span> Local Gemma</div><div><BadgeCheck size={20} /> Human decisions</div></section>
-
-    <section className="section-container intro-section" data-reveal><div><span className="kicker">BEYOND A LINE NUMBER</span><h2>Show the operation.<br /><span className="text-muted">Explain the exposure.</span></h2></div><p>A generic finding says a line of code looks risky. Invaria shows the request path, the sensitive product operation, the potential business consequence, and the exact evidence behind that review.</p></section>
-
-    <section className="section-container feature-grid" aria-label="Why Invaria">{differentiators.map(([number, title, text]) => <article key={number} className="feature-card" data-reveal><div className="feature-top"><Building2 size={25} /><span>{number}</span></div><h3>{title}</h3><p>{text}</p><Link href="/invariant" className="text-link">How INVARIANT works <ArrowUpRight size={16} /></Link></article>)}</section>
-
-    <section className="section-container workflow-section" data-reveal><div className="section-heading"><span className="kicker">ONE SCAN. TWO LENSES.</span><h2>Business clarity<br />with technical proof.</h2><p>Start with what the risk could mean, then move directly into the evidence.</p></div><div className="workflow-steps">{[{ title: 'Map the product path.', text: 'Bring a supported repository. Invaria maps routes, inputs, operations, and data access.' }, { title: 'Test an invariant.', text: 'INVARIANT applies an evidence gate before a candidate becomes a review-ready potential risk.' }, { title: 'Choose the next step.', text: 'Business risk gives the plain-language consequence; technical evidence provides the source trail.' }].map(({ title, text }, i) => <article key={title}><span className="step-number">0{i + 1}</span><div><h3>{title}</h3><p>{text}</p></div><ArrowRight size={22} /></article>)}</div></section>
-
-    <section className="proof-section"><div className="section-container" data-reveal><div className="section-heading"><span className="kicker">WHO IT IS FOR</span><h2>Built around the operations<br />your product cannot get wrong.</h2></div><div className="audience-grid">{audiences.map(({ icon: Icon, title, text }) => <article key={title}><Icon size={22} /><h3>{title}</h3><p>{text}</p></article>)}</div><Link href="/customers" className="text-link audience-link">See the customer fit <ArrowUpRight size={16} /></Link></div></section>
-
-    <div className="section-container"><Cta title={'Protect the logic.\nKeep the evidence.'} /></div>
-  </main>;
+    </main>
+  );
 }

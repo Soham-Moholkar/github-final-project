@@ -1,28 +1,68 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowRight, ArrowUpRight, CheckCircle2, FileSearch, GitBranch, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { Cta } from '@/components/site/cta';
+import { EditorialHero } from '@/components/site/editorial-hero';
 
-export const metadata: Metadata = { title: 'INVARIANT — Invaria', description: 'See how INVARIANT turns observed source paths into inspectable business-risk hypotheses.' };
+export const metadata: Metadata = {
+  title: 'INVARIANT — Invaria',
+  description: 'See how INVARIANT uses source evidence to assess potential business risks.',
+};
 
 const rules = [
-  ['BFL001', 'Sensitive business mutation', 'Flags a request-controlled value or state change where the expected product invariant is absent or not fully observed.'],
-  ['BOLA001', 'Object access boundary', 'Flags a request-controlled object reference reaching a private data operation without a proven scope predicate.'],
-  ['INJ001', 'Executable data path', 'Flags request-derived data reaching a supported executable sink.'],
-  ['SEC001', 'Credential-like source literal', 'Flags a credential-like string committed in source for human confirmation.'],
+  ['BFL001', 'Sensitive business mutation', 'Flags request-controlled writes to sensitive values or states when relevant server-side controls are missing or unclear.'],
+  ['BOLA001', 'Object access boundary', 'Flags a request-controlled object reference reaching a private data operation when the scope constraint is unclear.'],
+  ['INJ001', 'Executable data path', 'Flags request-derived data reaching a supported executable operation.'],
+  ['SEC001', 'Credential-like source literal', 'Flags a credential-like value committed in source for human review.'],
+];
+
+const steps = [
+  ['Map the source', 'Resolve supported routes, input, functions, lookups, and writes.'],
+  ['Apply the rules', 'Check each candidate against its rule-specific evidence requirements.'],
+  ['Gate the candidate', 'Surface candidates whose source evidence meets the required threshold.'],
+  ['Show the reasoning', 'Give reviewers the operation, source references, assumptions, and coverage.'],
 ];
 
 export default function InvariantPage() {
-  return <main id="main-content" className="marketing-page">
-    <section className="page-hero dark-section"><span className="kicker">THE INVARIA DECISION ENGINE</span><h1>INVARIANT turns a code path into an <span>inspectable decision.</span></h1><p>Invariant-based Networked Verification and Attack-path Reasoning is the policy layer behind Invaria’s evidence-first review.</p><Link href="/workspace?lens=business" className="button button-primary">See it in the workspace <ArrowUpRight size={18} /></Link></section>
+  return (
+    <main id="main-content" className="marketing-page">
+      <EditorialHero
+        title="How INVARIANT checks the evidence."
+        description="INVARIANT is Invaria’s rule engine. It connects supported code paths to possible business risks and shows the source evidence behind each candidate."
+        image="/images/evidence-detail.webp"
+        imageAlt="A close view of a highlighted evidence path across a source graph."
+      >
+        <Link href="/workspace?lens=technical" className="button editorial-primary">
+          Explore technical evidence <ArrowUpRight size={18} />
+        </Link>
+      </EditorialHero>
 
-    <section className="section-container invariant-intro" data-reveal><div><span className="kicker">WHY IT EXISTS</span><h2>More than pattern matching.</h2></div><p>A detector can suggest a risk. INVARIANT decides whether the candidate has the route, operation, and control evidence needed to be shown to a reviewer. Advisory AI can add business context, but it never satisfies that evidence gate.</p></section>
+      <section className="editorial-container editorial-steps" aria-labelledby="evidence-path">
+        <h2 id="evidence-path">When a finding reaches review.</h2>
+        <ol>
+          {steps.map(([title, description]) => <li key={title}><h3>{title}</h3><p>{description}</p></li>)}
+        </ol>
+      </section>
 
-    <section className="section-container invariant-path" data-reveal aria-label="INVARIANT evidence path"><header><span className="kicker">THE EVIDENCE PATH</span><h2>A review-ready hypothesis has a visible trail.</h2></header><div>{[[GitBranch, '01', 'Map the source', 'Resolve supported routes, request inputs, functions, lookups, mutations, and relationships.'], [FileSearch, '02', 'Apply the policy', 'Test a rule-specific hypothesis against required source and control evidence.'], [ShieldCheck, '03', 'Pass the evidence gate', 'Discard candidates that cannot meet the rule’s minimum evidence threshold.'], [CheckCircle2, '04', 'Support a human decision', 'Show the operation, assumptions, policy coverage, evidence, and possible consequence.']].map(([Icon, number, title, text]) => { const StepIcon = Icon as typeof GitBranch; return <article key={String(number)}><StepIcon size={25} /><span>{number as string}</span><h3>{title as string}</h3><p>{text as string}</p><ArrowRight size={18} /></article>; })}</div></section>
+      <section className="dark-section rule-editorial" aria-labelledby="rule-title">
+        <div className="editorial-container">
+          <h2 id="rule-title">Current rule families.</h2>
+          <dl>
+            {rules.map(([rule, title, description]) => (
+              <div key={rule}>
+                <dt><code>{rule}</code><h3>{title}</h3></dt>
+                <dd>{description}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </section>
 
-    <section className="invariant-rule-section"><div className="section-container"><div className="section-heading"><span className="kicker">CURRENT RULE FAMILIES</span><h2>Evidence-first, by rule.</h2><p>BFL001 brings business operations into view without claiming that an outcome has already occurred.</p></div><div className="invariant-rules">{rules.map(([code, title, text]) => <article key={code}><code>{code}</code><h3>{title}</h3><p>{text}</p></article>)}</div></div></section>
-
-    <section className="section-container boundary-section" data-reveal><div><span className="kicker">A CLEAR BOUNDARY</span><h2>What the current engine does—and does not—claim.</h2></div><div><p><strong>Today:</strong> INVARIANT can surface a source-backed potential sensitive mutation, ownership gap, executable sink, or committed credential for review.</p><p><strong>Next:</strong> multi-step refund and withdrawal sequences, coupon reuse, race conditions, atomicity, idempotency, and double-spend analysis require deeper runtime and cross-service reasoning. They are not reported as detected today.</p></div></section>
-    <div className="section-container"><Cta title={'See the policy.\nInspect the evidence.'} /></div>
-  </main>;
+      <section className="editorial-container editorial-steps">
+        <h2>What reviewers still need to check.</h2>
+        <p>Findings describe potential risks in supported source paths. Multi-step operations, race conditions, and cross-service behavior require runtime or manual investigation. Optional AI commentary explains product context, while source evidence determines whether a candidate reaches review.</p>
+      </section>
+      <div className="editorial-container"><Cta title="Inspect evidence from a real scan." /></div>
+    </main>
+  );
 }

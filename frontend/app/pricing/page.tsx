@@ -1,16 +1,123 @@
 'use client';
+
 import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowUpRight, Check, Plus } from 'lucide-react';
 import { Cta } from '@/components/site/cta';
-const faqs = [
-  ['Can I use Invaria today?', 'Yes. The local developer preview includes repository scans, business-risk and technical-evidence views, supported static checks, saved review decisions, and exports. Open the workspace to get started.'],
-  ['What changes with annual billing?', 'The billing selector previews monthly or annual plan terms. Paid prices and discounts have not been announced. No payment is collected on this page.'],
-  ['Does my source go to a cloud AI provider?', 'Model inference uses your configured local Ollama service. Public repository files are fetched from GitHub. Uploaded documents are stored as separate business context.'],
-  ['Are Pro and Enterprise available?', 'Not yet. Team collaboration, organization controls, and managed deployment are proposed capabilities. The current application is a single-user local developer preview.'],
-  ['Does a clean report mean my code is secure?', 'No. Analysis covers supported JavaScript, TypeScript, and Express patterns. The report exposes coverage and assumptions; findings and AI explanations require human review.'],
+
+const plans = [
+  {
+    name: 'Free',
+    description: 'Run scans and review evidence on your workstation.',
+    href: '/workspace?lens=business',
+    action: 'Open workspace',
+    features: [
+      'Public GitHub repository scans',
+      'Business-risk and technical-evidence views',
+      'INVARIANT findings and coverage',
+      'Finding history and local review assignments',
+      'JSON and Markdown exports',
+    ],
+  },
+  {
+    name: 'Pro',
+    description: 'Share security reviews across a team.',
+    href: '#comparison',
+    action: 'Compare planned features',
+    features: ['Shared team workspaces', 'Shared repository history', 'Team review assignments', 'Team reporting'],
+  },
+  {
+    name: 'Enterprise',
+    description: 'Manage access and deployment across an organization.',
+    href: '#pricing-faq',
+    action: 'About enterprise plans',
+    features: ['Organization access controls', 'Single sign-on', 'Managed deployment', 'Dedicated support'],
+  },
 ];
+
+const comparison = [
+  ['Business risk and technical evidence', 'Included', 'Planned', 'Planned'],
+  ['Local AI overview and review', 'Included¹', 'Planned', 'Planned'],
+  ['JSON and Markdown exports', 'Included', 'Planned', 'Planned'],
+  ['Finding history and assignments', 'Local', 'Shared · planned', 'Shared · planned'],
+  ['Shared workspaces', '—', 'Planned', 'Planned'],
+  ['SSO and organization controls', '—', '—', 'Planned'],
+  ['Managed deployment', '—', '—', 'Planned'],
+];
+
+const faqs = [
+  ['Can I use Invaria today?', 'Yes. The free local preview includes repository scans, business-risk and technical-evidence views, supported static checks, saved reviews, and exports.'],
+  ['What changes with annual billing?', 'The selector previews monthly and annual billing. Paid prices and discounts will be announced when team plans are available.'],
+  ['Where does model inference run?', 'Invaria uses your configured Ollama service for optional model inference. It fetches public repository files from GitHub and stores uploaded documents as separate business context.'],
+  ['When are Pro and Enterprise available?', 'Both are planned. The current preview is designed for a single operator.'],
+  ['How much source does a scan cover?', 'The analysis covers supported JavaScript, TypeScript, and Express patterns. Each report records coverage and assumptions for human review.'],
+];
+
 export default function PricingPage() {
   const [annual, setAnnual] = useState(false);
-  return <main id="main-content" className="marketing-page"><section className="pricing-hero"><span className="kicker">A PLAN FOR YOUR NEXT STEP</span><h1>Start with business clarity.<br /><span className="text-muted">Grow from there.</span></h1><p>Explore the local preview today. Team plans are on the horizon.</p><fieldset className="billing-toggle"><legend className="sr-only">Billing period</legend><button aria-pressed={!annual} onClick={() => setAnnual(false)}>Monthly</button><button aria-pressed={annual} onClick={() => setAnnual(true)}>Annually</button></fieldset><p className="billing-note" aria-live="polite">{annual ? 'Annual plans · pricing to be announced' : 'Monthly plans · pricing to be announced'}</p></section><section className="section-container pricing-grid" aria-label="Plans"><article className="price-card"><span className="plan-kicker">FOR THE CURIOUS BUILDER</span><h2>Free</h2><p>Understand potential product risk with source evidence.</p><div className="price">$0<small>/{annual ? 'year' : 'month'}</small></div><span className="plan-availability">Available as a local preview</span><Link href="/workspace?lens=business" className="button button-secondary">Try the local preview <ArrowUpRight size={17} /></Link><ul>{['Public GitHub repository scans', 'Business-risk & technical-evidence views', 'INVARIANT decision ledger', 'Local AI product overview', 'Saved reviews and report exports'].map(t => <li key={t}><Check size={15} />{t}</li>)}</ul></article><article className="price-card featured"><span className="plan-ribbon">THE NEXT CHAPTER</span><span className="plan-kicker">FOR TEAMS THAT SHIP</span><h2>Pro</h2><p>Shared context for every review.</p><div className="price price-word">Coming soon</div><span className="plan-availability">{annual ? 'Annual' : 'Monthly'} pricing not announced</span><Link href="#comparison" className="button button-primary">Explore planned features <ArrowUpRight size={17} /></Link><ul>{['Everything in the local preview', 'Shared team workspaces · planned', 'Repository history · planned', 'Review assignments · planned', 'Team reporting · planned'].map(t => <li key={t}><Check size={15} />{t}</li>)}</ul></article><article className="price-card"><span className="plan-kicker">FOR ORGANIZATION-WIDE CLARITY</span><h2>Enterprise</h2><p>More control. A broader perspective.</p><div className="price price-word">Let’s look ahead.</div><span className="plan-availability">Planned · not available for purchase</span><Link href="#pricing-faq" className="button button-secondary">About enterprise plans <ArrowUpRight size={17} /></Link><ul>{['Everything planned for Pro', 'Organization access controls · planned', 'Single sign-on · planned', 'Managed deployment · planned', 'Dedicated support · planned'].map(t => <li key={t}><Check size={15} />{t}</li>)}</ul></article></section><p className="pricing-disclaimer">Paid tiers are a preview of the product direction, not an offer for currently available services.</p><section id="comparison" className="section-container comparison-section" data-reveal><div className="section-heading"><span className="kicker">THE DETAILS MATTER</span><h2>Compare your options.</h2></div><div className="comparison-scroll"><table><caption>Current and planned capabilities by tier</caption><thead><tr><th scope="col">Capability</th><th scope="col">Free</th><th scope="col">Pro</th><th scope="col">Enterprise</th></tr></thead><tbody>{[['Business risk & technical evidence', 'Included', 'Planned', 'Planned'], ['Local AI overview & review', 'Included¹', 'Planned', 'Planned'], ['JSON & Markdown exports', 'Included', 'Planned', 'Planned'], ['Shared team workspaces', '—', 'Planned', 'Planned'], ['Review assignments', '—', 'Planned', 'Planned'], ['SSO & organization controls', '—', '—', 'Planned'], ['Managed deployment', '—', '—', 'Planned']].map(row => <tr key={row[0]}><th scope="row">{row[0]}</th>{row.slice(1).map((cell, i) => <td key={i}>{cell === 'Included' || cell === 'Included¹' ? <span className="included"><Check size={14} />{cell}</span> : cell}</td>)}</tr>)}</tbody></table></div><p className="table-note">¹ Requires a compatible local Ollama model. Your hardware runs the inference.</p></section><section className="faq-section dark-section" id="pricing-faq"><div className="section-container faq-grid"><div><span className="kicker">A LITTLE MORE CLARITY</span><h2>Good questions.<br />Straight answers.</h2><p>No fine print disguised as features.</p></div><div>{faqs.map(([q, a]) => <details key={q}><summary>{q}<Plus size={18} /></summary><p>{a}</p></details>)}</div></div></section><div className="section-container"><Cta title={'Start small.\nSee more.'} /></div></main>;
+  const interval = annual ? 'Annual' : 'Monthly';
+
+  return (
+    <main id="main-content" className="marketing-page">
+      <section className="editorial-container pricing-hero">
+        <h1>Plans and availability.</h1>
+        <p>The local preview is free. Team and organization plans are in development.</p>
+        <fieldset className="billing-toggle">
+          <legend className="sr-only">Billing period</legend>
+          <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>Monthly</button>
+          <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)}>Annually</button>
+        </fieldset>
+        <p className="billing-note" aria-live="polite">{interval} pricing for paid plans is to be announced.</p>
+      </section>
+
+      <section className="editorial-container pricing-grid" aria-label="Plans">
+        {plans.map(({ name, description, href, action, features }) => {
+          const free = name === 'Free';
+          return (
+            <article key={name} className={free ? 'price-card featured' : 'price-card'}>
+              <h2>{name}</h2>
+              <p>{description}</p>
+              <div className={free ? 'price' : 'price price-word'}>
+                {free ? <>$0 <small>/{annual ? 'year' : 'month'}</small></> : 'Planned'}
+              </div>
+              <Link href={href} className={free ? 'button button-primary' : 'button button-secondary'}>
+                {action} <ArrowUpRight size={16} />
+              </Link>
+              <ul>{features.map(feature => <li key={feature}><Check size={15} aria-hidden="true" />{feature}</li>)}</ul>
+            </article>
+          );
+        })}
+      </section>
+
+      <section id="comparison" className="editorial-container comparison-section">
+        <h2>Compare plans.</h2>
+        <div className="comparison-scroll">
+          <table>
+            <caption>Current and planned capabilities</caption>
+            <thead>
+              <tr><th scope="col">Capability</th><th scope="col">Free</th><th scope="col">Pro</th><th scope="col">Enterprise</th></tr>
+            </thead>
+            <tbody>
+              {comparison.map(([feature, ...availability]) => (
+                <tr key={feature}><th scope="row">{feature}</th>{availability.map((cell, i) => <td key={i}>{cell}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="table-note">¹ Requires a compatible local Ollama model.</p>
+      </section>
+
+      <section className="faq-section dark-section" id="pricing-faq">
+        <div className="editorial-container faq-grid">
+          <h2>Frequently asked questions.</h2>
+          <div>
+            {faqs.map(([question, answer]) => (
+              <details key={question}><summary>{question}<Plus size={18} aria-hidden="true" /></summary><p>{answer}</p></details>
+            ))}
+          </div>
+        </div>
+      </section>
+      <div className="editorial-container"><Cta title="Try the free local preview." /></div>
+    </main>
+  );
 }

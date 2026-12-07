@@ -1,14 +1,22 @@
 # Invaria
 
-Invaria is a local application security MVP built from the supplied engineering blueprint and Week 1 roadmap. It reads a public GitHub repository, extracts Express routes and JavaScript/TypeScript structure, builds a security graph, generates evidence-backed candidates, optionally asks Gemma to review them, and saves a report for human review.
+Invaria reviews public JavaScript and TypeScript repositories for potential authorization, business-flow, injection, and credential risks. It maps supported Express routes to source evidence, presents business and technical review views, and saves human decisions. Optional local Gemma review adds advisory context.
 
 The security decision policy is **INVARIANT** (Invariant-based Networked Verification and Attack-path Reasoning). Its implementation and the next evaluation gates are described in [docs/INVARIANT_ENGINE.md](docs/INVARIANT_ENGINE.md).
 
 **TaskForge is a scan target, not Invaria's codebase.** Its checkout is in the ignored `app/` directory. Invaria never installs or executes a scanned repository.
 
+| Start here | Purpose |
+| --- | --- |
+| [Local development](docs/LOCAL_DEVELOPMENT.md) | Prerequisites, first run, troubleshooting, and checks |
+| [Web experience](docs/WEB_EXPERIENCE.md) | Pages, image assets, motion, and accessibility |
+| [Private hosted deployment](#private-hosted-deployment) | Single-operator deployment requirements and limits |
+| [INVARIANT engine](docs/INVARIANT_ENGINE.md) | How candidates and evidence gates work |
+| [Investigation Studio](docs/INVESTIGATION_STUDIO.md) | Saved comparisons, evidence paths, and API |
+
 ## Start locally
 
-Requirements: Python 3.11+, Node.js 24+, npm. Run from this repository root.
+Requirements: Python 3.11+, Node.js 24+, npm. Run from this repository root. The first run installs locked Python and npm dependencies.
 
 Windows:
 
@@ -22,9 +30,9 @@ macOS / Linux:
 sh scripts/dev.sh
 ```
 
-Open **http://127.0.0.1:3000**. API documentation is at **http://127.0.0.1:8000/docs**. The scripts start a local API and Next.js dashboard. Stop the script with Ctrl+C. Later runs can omit `-Setup`.
+Open **http://127.0.0.1:3000**. The API readiness endpoint is **http://127.0.0.1:8000/api/health**, and API documentation is at **http://127.0.0.1:8000/docs**. Stop both services with Ctrl+C. Later Windows runs can omit `-Setup`. See [local development](docs/LOCAL_DEVELOPMENT.md) if a port is occupied or setup fails.
 
-The default database is SQLite in `.data/invaria.db`, so the static MVP starts without Docker or a model download. Copy `.env.example` to `.env` to configure PostgreSQL or Ollama. `.env` is ignored by Git.
+The default database is SQLite in `.data/invaria.db`; fixture and static scans work without Docker or a model download. Copy `.env.example` to `.env` to configure PostgreSQL or Ollama. `.env` is ignored by Git. Leave the local API bound to loopback: local mode has no authentication by default.
 
 ## PostgreSQL and local models
 
@@ -60,7 +68,7 @@ docker compose up --build -d
 - API and docs: **http://127.0.0.1:8001/docs**
 - PostgreSQL: local port **15432**, persistent named volume
 
-The API image includes Semgrep CE in a separate Python environment. Ollama runs on the host and is reached through `host.docker.internal`. After models are downloaded, index guidance through port 8001. Docker binds published ports to loopback, runs the scanner as an unprivileged user, drops capabilities and limits its resources. `docker compose down` stops containers while preserving database volumes.
+The development API image includes Semgrep CE in a separate Python environment. Ollama runs on the host and is reached through `host.docker.internal`. After models are downloaded, index guidance through port 8001. Docker binds published ports to loopback, runs the scanner as an unprivileged user, drops capabilities and limits its resources. `docker compose down` stops containers while preserving database volumes.
 
 Local and Docker APIs can run concurrently on their different ports. **Use one API worker per database.** The bounded in-process queue marks interrupted jobs as failed on restart. Submit those jobs again from the workspace.
 

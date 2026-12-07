@@ -1,9 +1,70 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowUpRight, Check, GitBranch, FileSearch, Sparkles } from 'lucide-react';
-import { ProductPreview } from '@/components/site/product-preview';
+import { ArrowUpRight } from 'lucide-react';
 import { Cta } from '@/components/site/cta';
-export const metadata: Metadata = { title: 'Product — Invaria', description: 'Explore the business-risk and technical-evidence workspace powered by INVARIANT.' };
+import { EditorialHero } from '@/components/site/editorial-hero';
+
+export const metadata: Metadata = {
+  title: 'Product — Invaria',
+  description: 'Explore the business-risk and technical-evidence views in the Invaria workspace.',
+};
+
+const views = [
+  {
+    title: 'Start with business risk',
+    text: 'See the product operation behind each candidate. Optional local Gemma uses code and attached context to explain the possible consequence for a reviewer.',
+  },
+  {
+    title: 'Trace the source',
+    text: 'Inspect routes, request inputs, sensitive operations, and data access in the technical evidence view. Review the evidence gate, assumptions, and coverage before reaching a decision.',
+  },
+  {
+    title: 'Record the review',
+    text: 'Confirm or dismiss a finding with a note. Compare saved scans as the code changes, then export the report in JSON or Markdown.',
+  },
+];
+
 export default function ProductPage() {
-  return <main id="main-content" className="marketing-page"><section className="page-hero dark-section"><span className="kicker">BUSINESS RISK, WITH TECHNICAL PROOF</span><h1>From a codebase<br />to a <span>clear business decision.</span></h1><p>One scan produces a business-risk dashboard for product leaders and a technical-evidence dashboard for the people who need to verify it.</p><Link href="#live-workspace" className="button button-primary">Try the local preview <ArrowUpRight size={18} /></Link></section><section className="section-container product-showcase" data-reveal><ProductPreview /><p className="preview-caption">Illustrative workspace. Findings remain potential risks until a reviewer confirms them.</p></section><section className="section-container walkthrough">{[{ icon: Sparkles, title: 'Start with business risk.', text: 'A local Gemma overview explains the product and the possible operational consequence of each potential risk. It is advisory, visibly caveated, and never source evidence.', details: ['Business-risk dashboard by default', 'Product context from code and documents', 'Potential outcomes, never incident claims'] }, { icon: GitBranch, title: 'Follow the product path.', text: 'INVARIANT links supported entry points, inputs, sensitive operations, and data access before it asks a reviewer to consider a risk.', details: ['Route-to-operation relationships', 'Policy and invariant coverage', 'Visible assumptions and limits'] }, { icon: FileSearch, title: 'Verify the evidence.', text: 'Move into the technical dashboard to inspect source locations, the security graph, coverage, remediation, and review decisions.', details: ['Evidence gate per finding', 'Confirm or dismiss with a note', 'Export JSON or Markdown'] }].map(({ icon: Icon, ...item }, index) => <article key={item.title} data-reveal><div className="walkthrough-visual"><span className="giant-step">0{index + 1}</span><Icon size={72} strokeWidth={1} /></div><div><span className="kicker">STEP 0{index + 1}</span><h2>{item.title}</h2><p>{item.text}</p><ul>{item.details.map(detail => <li key={detail}><Check size={16} />{detail}</li>)}</ul></div></article>)}</section><section id="live-workspace" className="live-section dark-section"><div className="section-container"><div className="section-heading"><span className="kicker">NOT A SLIDE DECK</span><h2>The real workspace.<br />Ready when you are.</h2><p>This is your local application. Actions here create real scans and saved reviews.</p><Link href="/workspace?lens=business" className="text-link">Open business risk <ArrowUpRight size={17} /></Link></div><div className="live-frame"><iframe src="/workspace?embed=1&lens=business" title="Live Invaria analysis workspace" loading="lazy" /></div></div></section><div className="section-container"><Cta title={'Better context.\nMore confident decisions.'} /></div></main>;
+  return (
+    <main id="main-content" className="marketing-page">
+      <EditorialHero
+        title="One scan, two ways to review."
+        description="See the business consequence of a possible finding, then verify the source behind it in the same workspace."
+        image="/images/evidence-detail.webp"
+        imageAlt="A highlighted source path branches across a code graph on a monitor."
+      >
+        <Link href="#live-workspace" className="button editorial-primary">
+          Try the workspace <ArrowUpRight size={18} />
+        </Link>
+      </EditorialHero>
+
+      <section className="editorial-container editorial-steps" aria-labelledby="review-workflow">
+        <h2 id="review-workflow">How a review works.</h2>
+        <ol>
+          {views.map(({ title, text }) => (
+            <li key={title}>
+              <h3>{title}</h3>
+              <p>{text}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section id="live-workspace" className="live-section dark-section">
+        <div className="editorial-container">
+          <div className="section-heading">
+            <h2>Try a repository scan.</h2>
+            <p>This is the local workspace. Run a built-in fixture or use a public GitHub repository.</p>
+            <Link href="/workspace?lens=business" className="editorial-text-link">
+              Open the full workspace <ArrowUpRight size={16} />
+            </Link>
+          </div>
+          <div className="live-frame">
+            <iframe src="/workspace?embed=1&lens=business" title="Live Invaria analysis workspace" loading="lazy" />
+          </div>
+        </div>
+      </section>
+      <div className="editorial-container"><Cta title="Start a review." /></div>
+    </main>
+  );
 }

@@ -1,23 +1,58 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowUpRight, Building2, HeartPulse, Landmark, ShoppingCart, Sparkles } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { Cta } from '@/components/site/cta';
+import { EditorialHero } from '@/components/site/editorial-hero';
 
-export const metadata: Metadata = { title: 'Customers — Invaria', description: 'See which product teams get the most value from Invaria business-risk review.' };
+export const metadata: Metadata = {
+  title: 'Customers — Invaria',
+  description: 'Explore how product teams use Invaria to review sensitive business operations.',
+};
 
 const customerTypes = [
-  { icon: Sparkles, label: 'PRIMARY', title: 'AI-built SaaS & internal tools', issue: 'Your team ships quickly, but product rules, roles, ownership checks, and server-side controls need a repeatable review.', outcome: 'Use Invaria to connect a potential route-level weakness to the customers, tenant data, and operations it could affect.' },
-  { icon: ShoppingCart, label: 'PRIMARY', title: 'E-commerce & marketplaces', issue: 'Discount, price, inventory, payout, order, and refund workflows can create a bad outcome even when each individual endpoint looks reasonable.', outcome: 'Focus review on sensitive mutations and the business rules that should govern those operations.' },
-  { icon: Landmark, label: 'SUPPORTING', title: 'Fintech & payments', issue: 'A series of valid-looking operations can still change who receives value or when funds move.', outcome: 'Use source-backed hypotheses to focus human review on authorization, state changes, and high-impact money flows.' },
-  { icon: HeartPulse, label: 'SUPPORTING', title: 'Healthcare & multi-tenant products', issue: 'A caller-controlled record identifier or incomplete tenant check can place private records in the wrong hands.', outcome: 'Trace users, routes, records, and ownership boundaries before a reviewer makes a security decision.' },
+  {
+    title: 'AI-built SaaS and internal tools',
+    description: 'Trace role checks, ownership rules, and tenant boundaries on the routes that read and change customer data.',
+  },
+  {
+    title: 'E-commerce and marketplaces',
+    description: 'Review the product rules that govern discounts, inventory, payouts, order updates, and refunds.',
+  },
+  {
+    title: 'Fintech and payments',
+    description: 'Focus a human review on request-controlled changes to payment amounts, account balances, and other sensitive values.',
+  },
+  {
+    title: 'Healthcare and multi-tenant products',
+    description: 'Connect a requested record to the route and ownership constraints that determine who can access it.',
+  },
 ];
 
 export default function CustomersPage() {
-  return <main id="main-content" className="marketing-page">
-    <section className="page-hero dark-section"><span className="kicker">BUILT FOR PRODUCT TEAMS WITH REAL CONSEQUENCES</span><h1>If your product depends on rules, <span>Invaria is for you.</span></h1><p>Start where business logic matters most: customer data, money movement, product state, inventory, and tenant boundaries.</p><Link href="/workspace?lens=business" className="button button-primary">Explore the business dashboard <ArrowUpRight size={18} /></Link></section>
-    <section className="section-container customer-intro" data-reveal><span className="kicker">THE CUSTOMER FIT</span><h2>Security review for the people responsible for the product outcome.</h2><p>Invaria gives engineering, product, and security teams a shared language without hiding the evidence that makes a claim reviewable.</p></section>
-    <section className="section-container customer-grid">{customerTypes.map(({ icon: Icon, label, title, issue, outcome }) => <article key={title} data-reveal><header><Icon size={24} /><span>{label}</span></header><h3>{title}</h3><div><strong>If this sounds familiar</strong><p>{issue}</p></div><div><strong>What Invaria helps you review</strong><p>{outcome}</p></div></article>)}</section>
-    <section className="customer-cta dark-section"><div className="section-container"><Building2 size={30} /><div><span className="kicker">YOUR PRODUCT. YOUR RULES.</span><h2>Find the operations a generic scanner leaves behind.</h2><p>Begin with a public repository or test fixture in the local developer preview.</p></div><Link href="/workspace" className="button button-primary">Open workspace <ArrowUpRight size={18} /></Link></div></section>
-    <div className="section-container"><Cta title={'Bring the product context.\nKeep control of the decision.'} /></div>
-  </main>;
+  return (
+    <main id="main-content" className="marketing-page">
+      <EditorialHero
+        title="Security review for product teams."
+        description="Review the business rules that protect customer data, govern money movement, and control important changes to product state."
+        image="/images/review-team.webp"
+        imageAlt="Two engineers review a highlighted source path together at a workstation."
+      >
+        <Link href="/workspace?lens=business" className="button editorial-primary">
+          Explore the business view <ArrowUpRight size={18} />
+        </Link>
+      </EditorialHero>
+      <section className="editorial-container editorial-steps" aria-labelledby="customer-workflows">
+        <h2 id="customer-workflows">What teams can review.</h2>
+        <dl>
+          {customerTypes.map(({ title, description }) => (
+            <div key={title}>
+              <dt><h3>{title}</h3></dt>
+              <dd>{description}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <div className="editorial-container"><Cta title="Review a workflow from your product." /></div>
+    </main>
+  );
 }
