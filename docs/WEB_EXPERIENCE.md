@@ -7,8 +7,7 @@ The marketing site explains a scan from source path to human decision. The works
 | Route | Purpose |
 | --- | --- |
 | `/` | Source-path story, sample refund finding, workflow, and audience |
-| `/demo` | TaskForge scan walkthrough and source-based review |
-| `/product` | Product capabilities and link to the workspace |
+| `/product` | Product capabilities, a TaskForge scan example, and the live workspace |
 | `/invariant` | How INVARIANT assesses source evidence |
 | `/customers` | Review scenarios for different teams |
 | `/pricing` | Current preview and packaging information |

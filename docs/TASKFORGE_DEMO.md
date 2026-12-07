@@ -1,6 +1,6 @@
 # TaskForge review demo
 
-The site's `/demo` walkthrough uses the public [TaskForge compute marketplace](https://github.com/shashankk-42/taskforge-decentralized-compute-marketplace) as a real scan target. The source snapshot was commit `af1f402849a11cba805c81003cba35e350ca983f`. The repository was read as data; its scripts and dependencies were not run.
+The example on the site's `/product#taskforge-example` section uses the public [TaskForge compute marketplace](https://github.com/shashankk-42/taskforge-decentralized-compute-marketplace) as a real scan target. The source snapshot was commit `af1f402849a11cba805c81003cba35e350ca983f`. The repository was read as data; its scripts and dependencies were not run.
 
 ## Reproduce the scan
 

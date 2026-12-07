@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { Cta } from '@/components/site/cta';
 import { EditorialHero } from '@/components/site/editorial-hero';
+import { TaskforgeExample } from '@/components/site/taskforge-example';
 
 export const metadata: Metadata = {
   title: 'Product — Invaria',
@@ -50,12 +51,13 @@ export default function ProductPage() {
         </ol>
       </section>
 
+      <TaskforgeExample />
+
       <section id="live-workspace" className="live-section dark-section">
         <div className="editorial-container">
           <div className="section-heading">
             <h2>Try a repository scan.</h2>
-            <p>This is the local workspace. Run a built-in fixture or use a public GitHub repository.</p>
-            <Link href="/demo" className="editorial-text-link">See the TaskForge walkthrough <ArrowUpRight size={16} /></Link>
+            <p>TaskForge is prefilled as the public GitHub source. Run a new analysis or review the completed scan when one is saved locally.</p>
             <Link href="/workspace?lens=business" className="editorial-text-link">
               Open the full workspace <ArrowUpRight size={16} />
             </Link>
