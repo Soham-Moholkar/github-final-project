@@ -10,6 +10,7 @@ The security decision policy is **INVARIANT** (Invariant-based Networked Verific
 | --- | --- |
 | [Local development](docs/LOCAL_DEVELOPMENT.md) | Prerequisites, first run, troubleshooting, and checks |
 | [Web experience](docs/WEB_EXPERIENCE.md) | Pages, image assets, motion, and accessibility |
+| [TaskForge demo](docs/TASKFORGE_DEMO.md) | A real repository scan and a source-based review decision |
 | [Private hosted deployment](#private-hosted-deployment) | Single-operator deployment requirements and limits |
 | [INVARIANT engine](docs/INVARIANT_ENGINE.md) | How candidates and evidence gates work |
 | [Investigation Studio](docs/INVESTIGATION_STUDIO.md) | Saved comparisons, evidence paths, and API |

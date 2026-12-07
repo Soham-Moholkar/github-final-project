@@ -62,6 +62,11 @@ export default function LandingPage() {
         ))}
       </dl>
 
+      <div className="editorial-container demo-teaser" data-reveal>
+        <div><span>Repository walkthrough / TaskForge</span><strong>See an actual scan candidate and the code that changes its review.</strong></div>
+        <Link href="/demo" className="editorial-text-link">Explore the demo <ArrowUpRight size={16} /></Link>
+      </div>
+
       <section id="workflow" className="editorial-container landing-workflow" aria-labelledby="workflow-title">
         <div data-reveal>
           <h2 id="workflow-title">From a scan to a decision.</h2>

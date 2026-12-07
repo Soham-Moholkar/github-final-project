@@ -8,6 +8,7 @@ import { ArrowUpRight, Menu, X } from 'lucide-react';
 const links = [
   { href: '/', label: 'Overview' },
   { href: '/product', label: 'Product' },
+  { href: '/demo', label: 'Demo' },
   { href: '/invariant', label: 'INVARIANT' },
   { href: '/customers', label: 'Customers' },
   { href: '/pricing', label: 'Pricing' },

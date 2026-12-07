@@ -55,6 +55,7 @@ export default function ProductPage() {
           <div className="section-heading">
             <h2>Try a repository scan.</h2>
             <p>This is the local workspace. Run a built-in fixture or use a public GitHub repository.</p>
+            <Link href="/demo" className="editorial-text-link">See the TaskForge walkthrough <ArrowUpRight size={16} /></Link>
             <Link href="/workspace?lens=business" className="editorial-text-link">
               Open the full workspace <ArrowUpRight size={16} />
             </Link>
