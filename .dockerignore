@@ -1,0 +1,10 @@
+*
+!pyproject.toml
+!requirements.lock
+!backend/
+!backend/**
+!fixtures/
+!fixtures/**
+**/__pycache__/
+**/*.pyc
+**/*.egg-info/
