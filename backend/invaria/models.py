@@ -1,6 +1,7 @@
+from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Evidence(BaseModel):
@@ -53,10 +54,32 @@ class ScanRequest(BaseModel):
     use_model: bool = False
 
 
+class ReviewAssignment(BaseModel):
+    assignee: str = Field(default="", max_length=120)
+    due_date: date | None = None
+    follow_up: Literal["pending", "in_progress", "done"] = "pending"
+
+    @field_validator("assignee")
+    @classmethod
+    def clean_assignee(cls, value):
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("Use a single-line assignee name.")
+        return value.strip()
+
+
 class Feedback(BaseModel):
     expected_review_revision: int | None = Field(default=None, ge=0)
-    status: Literal["open", "confirmed", "dismissed"]
+    status: Literal["open", "confirmed", "dismissed"] | None = None
     note: str = Field(default="", max_length=2000)
+    assignment: ReviewAssignment | None = None
+
+    @model_validator(mode="after")
+    def validate_update(self):
+        if self.status is None and self.assignment is None:
+            raise ValueError("Provide a review status or assignment.")
+        if self.assignment is not None and self.expected_review_revision is None:
+            raise ValueError("Provide the current review revision to update an assignment.")
+        return self
 
 
 class InvestigationRequest(BaseModel):

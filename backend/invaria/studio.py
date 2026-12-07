@@ -48,18 +48,26 @@ def compatible(a, b):
                                  for k in ("algorithm_version", "rules_sha256", "packages", "studio_schema_version")))
 
 
-def covered(scan, finding):
+def comparison_coverage(scan):
+    semgrep = scan.get("semgrep", {})
+    if scan.get("warnings") or semgrep.get("status") in {"failed", "partial"} or semgrep.get("errors"):
+        return None
+    return (
+        scan.get("analysis_manifest", {}).get("source_hashes", {}),
+        {rule["rule_id"] for rule in scan.get("rule_coverage", []) if rule["status"] == "evaluated"},
+        {f"{route['method']} {route['path']}" for route in scan.get("routes", []) if route.get("resolved")},
+    )
+
+
+def covered(coverage, finding):
     meta = finding.get("comparison") or {}
-    if meta.get("version") != 1 or scan.get("warnings"):
+    if coverage is None or meta.get("version") != 1:
         return False
-    if scan.get("semgrep", {}).get("status") in {"failed", "partial"} or scan.get("semgrep", {}).get("errors"):
-        return False
-    if meta.get("file") not in scan.get("analysis_manifest", {}).get("source_hashes", {}):
-        return False
-    if not any(r["rule_id"] == finding["rule_id"] and r["status"] == "evaluated" for r in scan.get("rule_coverage", [])):
+    files, rules, routes = coverage
+    if meta.get("file") not in files or finding["rule_id"] not in rules:
         return False
     if meta.get("scope") == "route":
-        return any(f"{r['method']} {r['path']}" == meta.get("route") and r.get("resolved") for r in scan.get("routes", []))
+        return meta.get("route") in routes
     return meta.get("scope") == "file"
 
 
@@ -94,7 +102,7 @@ def scope_observations(scan, route=None, query_ids=None, prepared=None, max_visi
             for e in graph.get("edges", []) if e["kind"] == "CONSTRAINED_BY" and e["source"] in query_ids and e["source"] in nodes and e["target"] in nodes]
 
 
-def compare_scans(baseline, candidate):
+def comparison_matches(baseline, candidate):
     comparison_preconditions(baseline, candidate)
     groups = []
     limited = False
@@ -107,35 +115,54 @@ def compare_scans(baseline, candidate):
             grouped[key or f"legacy:{scan['id']}:{finding['id']}"].append(finding)
         groups.append(grouped)
     same_versions = compatible(baseline, candidate)
+    baseline_coverage = comparison_coverage(baseline) if same_versions and not limited else None
+    candidate_coverage = comparison_coverage(candidate) if baseline_coverage is not None else None
+    matches = []
+    for key in sorted(set(groups[0]) | set(groups[1])):
+        left, right = groups[0].get(key, []), groups[1].get(key, [])
+        if len(left) > 1 or len(right) > 1:
+            classification = "unknown"
+            reason = "Ambiguous semantic key; candidates were not paired."
+        else:
+            old, new = left[0] if left else None, right[0] if right else None
+            witness = old or new
+            if not covered(baseline_coverage, witness) or not covered(candidate_coverage, witness):
+                classification, reason = "unknown", "Missing/incompatible metadata, incomplete relevant coverage, removed route/file, or analysis limits. No fix claim is made."
+            elif old and new:
+                classification = "persistent" if signature(old) == signature(new) else "changed"
+                reason = "Matched the same rule, route, file and operation; line offsets do not determine identity."
+            elif old:
+                classification, reason = "no_longer_reported", "The candidate is absent under compatible supported analysis. This does not prove the application is secure."
+            else:
+                classification, reason = "introduced", "A candidate is newly reported under compatible supported analysis."
+        matches.append((key, classification, reason, left, right))
+    return matches, same_versions, limited
+
+
+def compare_scans(baseline, candidate):
+    matches, same_versions, limited = comparison_matches(baseline, candidate)
     indices = [graph_index(s.get("graph", {})) for s in (baseline, candidate)]
     controls = [{}, {}]
-    route_count = max(1, len({f.get("route") for group in groups for findings in group.values() for f in findings}))
+    route_count = max(1, len({f.get("route") for _, _, _, left, right in matches for f in left + right}))
     def control_context(index, route):
         if route not in controls[index]:
             controls[index][route] = scope_observations((baseline, candidate)[index], route, prepared=indices[index], max_visited=max(1, 5000 // route_count))
         return controls[index][route]
     rows = []
-    for key in sorted(set(groups[0]) | set(groups[1])):
-        left, right = groups[0].get(key, []), groups[1].get(key, [])
+    for key, classification, reason, left, right in matches:
+        row = {"key": key, "classification": classification, "reason": reason}
         if len(left) > 1 or len(right) > 1:
-            rows.append({"key": key, "classification": "unknown", "reason": "Ambiguous semantic key; candidates were not paired.",
-                         "baseline_candidates": [finding_view(f) for f in left], "candidate_candidates": [finding_view(f) for f in right]})
+            rows.append({
+                **row, "baseline_candidates": [finding_view(f) for f in left],
+                "candidate_candidates": [finding_view(f) for f in right],
+            })
             continue
         old, new = left[0] if left else None, right[0] if right else None
-        witness = old or new
-        if limited or not same_versions or not covered(baseline, witness) or not covered(candidate, witness):
-            classification, reason = "unknown", "Missing/incompatible metadata, incomplete relevant coverage, removed route/file, or analysis limits. No fix claim is made."
-        elif old and new:
-            classification = "persistent" if signature(old) == signature(new) else "changed"
-            reason = "Matched the same rule, route, file and operation; line offsets do not determine identity."
-        elif old:
-            classification, reason = "no_longer_reported", "The candidate is absent under compatible supported analysis. This does not prove the application is secure."
-        else:
-            classification, reason = "introduced", "A candidate is newly reported under compatible supported analysis."
-        rows.append({"key": key, "classification": classification, "reason": reason,
-                     "baseline": finding_view(old), "candidate": finding_view(new),
-                     "control_observations": {"baseline": control_context(0, witness.get("route")),
-                                              "candidate": control_context(1, witness.get("route"))}})
+        route = (old or new).get("route")
+        rows.append({
+            **row, "baseline": finding_view(old), "candidate": finding_view(new),
+            "control_observations": {"baseline": control_context(0, route), "candidate": control_context(1, route)},
+        })
     statuses = {name: sum(r["classification"] == name for r in rows) for name in ("introduced", "persistent", "changed", "no_longer_reported", "unknown")}
     return scrub({"schema_version": 1, "kind": "comparison", "baseline_scan_id": baseline["id"], "candidate_scan_id": candidate["id"],
                   "baseline_commit": baseline.get("commit"), "candidate_commit": candidate.get("commit"),

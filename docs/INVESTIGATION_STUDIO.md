@@ -76,6 +76,20 @@ from source excerpts. All reports still have ephemeral source snapshots.
 - `POST /api/comparisons`: `baseline_scan_id`, `candidate_scan_id`.
 - `GET /api/comparisons/{id}` and `/export?format=json|markdown`.
 - `GET /api/scans/{id}/studio-jobs`: latest 20 jobs for that scan.
+- `GET /api/scans/{id}/finding-history` returns up to eight completed versions
+  of the same repository or fixture family, ending at the selected scan. It
+  collapses consecutive scans of the same commit or fixture variant. A finding
+  recurs when it reappears after a compatible scan stopped reporting it. Coverage
+  gaps and incompatible versions are marked unknown.
+- `PATCH /api/scans/{id}/findings/{finding_id}` accepts an `assignment` with an
+  `assignee`, an optional `due_date` in `YYYY-MM-DD` format, and a `follow_up` of
+  `pending`, `in_progress`, or `done`. Supply `expected_review_revision` with
+  assignment updates. Assignment-only edits preserve the finding status and
+  note. Assignments use the existing instance access model and review audit.
+- `GET /api/invariant-templates` returns downloadable version 1 manifests for
+  resource ownership, payment approvals, and sensitive state changes. Adapt
+  the fields, route, and control names to the repository. Templates express
+  intended controls for sensitive writes and use the existing evidence rules.
 
 Both POST endpoints return 202 with job ID/kind/status. They share the existing
 bounded queue and worker. A full queue returns 429, unfinished scans 409, and

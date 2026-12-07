@@ -27,6 +27,7 @@ from .ingestion import verify_public_github_repository
 from .models import Feedback, ScanRequest
 from .overview import generate_business_impact, generate_overview
 from .pipeline import execute_scan
+from .policy_templates import policy_templates
 from .rag import index_knowledge
 from .reasoning import model_health
 from .redaction import scrub
@@ -147,6 +148,11 @@ def fixtures():
         ]
         for variant in ["vulnerable", "fixed"]
     ] + [{"id": "business-controls", "name": "Payment write with unverified control calls"}]
+
+
+@app.get("/api/invariant-templates")
+def invariant_templates():
+    return policy_templates()
 
 
 async def parse_scan_request(request: Request):
@@ -355,9 +361,14 @@ def feedback(id: str, finding_id: str, body: Feedback):
         if body.expected_review_revision is not None and body.expected_review_revision != revision:
             raise HTTPException(409, "This finding was reviewed elsewhere. Refresh and retry.")
         before = {key: finding.get(key, "") for key in ("review_status", "review_note")}
-        finding.update(review_status=body.status, review_note=scrub(body.note), review_revision=revision + 1)
+        if body.status is not None:
+            finding.update(review_status=body.status, review_note=scrub(body.note))
+        if body.assignment is not None:
+            before["assignment"] = finding.get("assignment")
+            finding["assignment"] = scrub(body.assignment.model_dump(mode="json"))
+        finding["review_revision"] = revision + 1
         db.add(ReviewEvent(scan_id=id, finding_id=finding_id, payload=scrub({
-            "before": before, "after": {key: finding[key] for key in ("review_status", "review_note")},
+            "before": before, "after": {key: finding[key] for key in before},
             "revision": revision + 1,
         })))
         scan.payload = {**scan.payload, "findings": findings}
@@ -500,6 +511,11 @@ def export_scan(id: str, format: str = "json"):
     lines += ["## Review notes and audit", ""]
     for finding in scan.get("findings", []):
         lines += [f"- {finding['id']}: {finding.get('review_status', 'open')}; revision {finding.get('review_revision', 0)}", plain_text(finding.get("review_note", "")), ""]
+        if assignment := finding.get("assignment"):
+            assignee = plain_text(assignment.get("assignee") or "Unassigned")
+            due_date = assignment.get("due_date") or "No due date"
+            follow_up = assignment["follow_up"].replace("_", " ")
+            lines += [f"  Assignee: {assignee} | Due: {due_date} | Follow-up: {follow_up}", ""]
     # Both exports use the same serialized source; include all caveats and provenance.
     audit = {key: scan.get(key) for key in ("warnings", "coverage", "rule_coverage", "decisions", "algorithm", "semgrep", "model_status", "llm_runs", "retrieval_modes", "review_history", "analysis_manifest")}
     lines += ["## Audit record", "", fenced(json.dumps(audit, indent=2, default=str), "json"), ""]

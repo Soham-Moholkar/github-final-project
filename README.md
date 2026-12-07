@@ -160,3 +160,5 @@ See [MVP fixes](docs/MVP_FIXES.md) for policy behavior, privacy deletion, review
 ## Investigation Studio
 
 Open the Investigation Studio tab in a completed scan to ask supported security questions, play saved evidence paths, and compare related scans. Deterministic answers work without Gemma. See [the demo and API guide](docs/INVESTIGATION_STUDIO.md).
+
+Open **Finding history** in Studio to see how findings changed between saved commits. Open a finding to save an assignee, due date, and follow-up status alongside its review. In the GitHub scan composer, expand **Business-rule templates** to download starter manifests for ownership, payment approvals, and sensitive state transitions.

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowDownToLine, Clock3, GitCompareArrows, Search, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EvidenceCinema, type EvidenceTrace, type SourceEvidence } from './evidence-cinema';
+import { FindingHistory } from './finding-history';
 
 type Entity = { id: string; kind: string; label: string; file?: string; line?: number };
 type ScanSummary = { id: string; repository: string; source: string; status: string; created_at: string; commit?: string };
@@ -127,6 +128,7 @@ export function InvestigationStudio({ scan, scans }: { scan: ScanSummary & {grap
       </>}
       {result.kind === 'comparison' && <ComparisonView comparison={result} />}
     </section>}
+    {scan.status === 'completed' && <FindingHistory key={scan.id} scanId={scan.id} source={scan.source} />}
     {history.length > 0 && <details className="studio-history"><summary><Clock3 size={15} /> Saved Studio work for this scan</summary>{history.map(saved => <button key={saved.id} type="button" onClick={() => void openSaved(saved)} disabled={busy}><span>{saved.kind} · {saved.status}</span><strong>{saved.question || 'Scan comparison'}</strong><small>{saved.created_at ? new Date(saved.created_at).toLocaleString() : saved.id}</small></button>)}</details>}
   </section>;
 }

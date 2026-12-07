@@ -7,10 +7,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy import select
 
+from .finding_history import finding_history
 from .models import ComparisonRequest, InvestigationRequest
 from .redaction import scrub
 from .report_markdown import fenced, plain_text
-from .storage import Session, StudioJob, now, write_session
+from .storage import Scan, Session, StudioJob, now, write_session
 from .studio import compare_scans, comparison_preconditions, explain, investigate
 
 
@@ -108,6 +109,19 @@ def studio_router(capacity, get_scan):
             return [{"id": job.id, "kind": job.kind, "status": job.status, "created_at": job.created_at.isoformat(),
                      "question": scrub(job.payload.get("request", {}).get("question", "Scan comparison"))}
                     for job in db.scalars(select(StudioJob).where(StudioJob.scan_id == id).order_by(StudioJob.created_at.desc()).limit(20))]
+
+    @router.get("/api/scans/{id}/finding-history")
+    def finding_timeline(id: str):
+        with Session() as db:
+            scan = db.get(Scan, id)
+            if scan is None:
+                raise HTTPException(404, "Scan not found.")
+            if scan.status != "completed":
+                raise HTTPException(409, "Wait for the source scan to complete.")
+            try:
+                return finding_history(db, scan)
+            except ValueError as exc:
+                raise HTTPException(422, "Finding history is unavailable for this scan target.") from exc
 
     @router.get("/api/investigations/{id}")
     def get_investigation(id: str):

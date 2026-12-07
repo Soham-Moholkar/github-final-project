@@ -1,5 +1,6 @@
 'use client';
 import { EvidenceCinema, type EvidenceTrace } from '@/components/studio/evidence-cinema';
+import { InvariantTemplates } from '@/components/studio/invariant-templates';
 import { InvestigationStudio } from '@/components/studio/investigation-studio';
 import { useEffect, useState, useCallback, useMemo, useRef, type CSSProperties } from 'react';
 import {
@@ -64,6 +65,16 @@ type Evidence = {
   snippet: string;
   kind: string;
 };
+type ReviewStatus = 'open' | 'confirmed' | 'dismissed';
+type ReviewAssignment = {
+  assignee: string;
+  due_date: string | null;
+  follow_up: 'pending' | 'in_progress' | 'done';
+};
+type ReviewFields = { review_status: ReviewStatus; review_note: string; assignment?: ReviewAssignment | null };
+const emptyAssignment: ReviewAssignment = { assignee: '', due_date: null, follow_up: 'pending' };
+const followUpLabels = { pending: 'Pending', in_progress: 'In progress', done: 'Done' };
+
 type Finding = {
   id: string;
   rule_id: string;
@@ -79,9 +90,10 @@ type Finding = {
   attack_path: string[];
   evidence: Evidence[];
   references: { title: string; url: string }[];
-  review_status: string;
+  review_status: ReviewStatus;
   review_note: string;
   review_revision?: number;
+  assignment?: ReviewAssignment;
   trace?: EvidenceTrace | null;
   algorithm?: {
     code_name: string;
@@ -147,7 +159,7 @@ type Scan = {
   summary?: Record<string, number>;
   coverage?: Record<string, number>;
   findings?: Finding[];
-  review_history?: { id: string; finding_id: string; created_at: string; actor: string; revision: number; before: {review_status: string; review_note: string}; after: {review_status: string; review_note: string} }[];
+  review_history?: { id: string; finding_id: string; created_at: string; actor: string; revision: number; before: ReviewFields; after: ReviewFields }[];
   rule_coverage?: { rule_id: string; status: string; evaluated_units: number; scope: string; reason: string }[];
   decisions?: { finding_id: string; rule_id: string; outcome: string; reason: string }[];
   analysis_manifest?: { full_replay?: string; algorithm_version?: string; model_digest?: string };
@@ -876,6 +888,7 @@ export default function Home() {
     [category, setCategory] = useState('all');
   const [finding, setFinding] = useState<Finding | null>(null),
     [note, setNote] = useState(''),
+    [assignment, setAssignment] = useState<ReviewAssignment>(emptyAssignment),
     [saving, setSaving] = useState(false),
     [lens, setLens] = useState<'business' | 'technical'>('business'),
     [tab, setTab] = useState('summary'),
@@ -1052,6 +1065,7 @@ export default function Home() {
   const openFinding = useCallback((currentFinding: Finding) => {
     setFinding(currentFinding);
     setNote(currentFinding.review_note || '');
+    setAssignment(currentFinding.assignment ?? emptyAssignment);
   }, []);
   const changeLens = useCallback((nextLens: 'business' | 'technical', nextTab?: string) => {
     setLens(nextLens);
@@ -1116,26 +1130,36 @@ export default function Home() {
       setSubmitting(false);
     }
   }
-  async function review(status: string) {
+  async function saveReview(update: { status: ReviewStatus } | { assignment: ReviewAssignment }) {
     if (!finding || !scan) return;
     setSaving(true);
+    const savingAssignment = 'assignment' in update;
+    const body = savingAssignment ? update : { ...update, note };
     try {
       const f = await api<Finding>(`/scans/${scan.id}/findings/${finding.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status, note, expected_review_revision: finding.review_revision || 0 }),
+        body: JSON.stringify({ ...body, expected_review_revision: finding.review_revision || 0 }),
       });
-      setFinding(f);
-      setNote(f.review_note || '');
-      setScan(await api<Scan>(`/scans/${scan.id}`));
+      setFinding(current => current?.id === f.id ? f : current);
+      if (savingAssignment) setAssignment(f.assignment ?? emptyAssignment);
+      else setNote(f.review_note || '');
+      const fresh = await api<Scan>(`/scans/${scan.id}`);
+      setScan(current => current?.id === fresh.id ? fresh : current);
       setError('');
-      setNotice('Review saved.');
+      setNotice(savingAssignment ? 'Assignment saved.' : 'Review saved.');
     } catch (e) {
       setError((e as Error).message);
       if ((e as Error & { status?: number }).status === 409) {
-        const fresh = await api<Scan>(`/scans/${scan.id}`);
-        setScan(fresh);
-        setFinding(fresh.findings?.find(item => item.id === finding.id) || null);
-        setNotice('Latest review loaded. Check it before submitting another change.');
+        try {
+          const fresh = await api<Scan>(`/scans/${scan.id}`);
+          const latest = fresh.findings?.find(item => item.id === finding.id);
+          setScan(current => current?.id === fresh.id ? fresh : current);
+          setFinding(current => current?.id === finding.id ? latest || null : current);
+          if (savingAssignment) setAssignment(latest?.assignment ?? emptyAssignment);
+          setNotice('Latest review loaded. Check it before submitting another change.');
+        } catch (refreshError) {
+          setError((refreshError as Error).message);
+        }
       }
     } finally {
       setSaving(false);
@@ -1327,6 +1351,7 @@ export default function Home() {
                 Optional business context. Documents are untrusted hints: they
                 never become source evidence or prove a security finding. Redacted text is retained for local AI summaries; you can delete it from Coverage & audit.
               </p>
+              {source === 'github' && <InvariantTemplates />}
               {documents.length > 0 && (
                 <ul aria-label="Documents selected for upload">
                   {documents.map((document) => (
@@ -1967,7 +1992,12 @@ export default function Home() {
                           {scan.decisions?.map((decision, index) => <p key={`${decision.finding_id}-${index}`}>{decision.rule_id}: {decision.outcome}. {decision.reason}</p>)}
                           <p>{scan.analysis_manifest?.full_replay || 'Full analysis replay metadata was not recorded.'}</p>
                           <h3>Review history</h3>
-                          {scan.review_history?.length ? scan.review_history.map(event => <p key={event.id}>{event.created_at} - {event.actor}, {event.finding_id}, revision {event.revision}: {event.before.review_status} to {event.after.review_status}. {event.after.review_note}</p>) : <p>No recorded review events.</p>}
+                          {scan.review_history?.length ? scan.review_history.map(event => <p key={event.id}>
+                            {event.created_at} · {event.actor} · {event.finding_id} · revision {event.revision}.{' '}
+                            {event.after.assignment
+                              ? `${event.after.assignment.assignee || 'Unassigned'} · ${event.after.assignment.due_date || 'No due date'} · ${followUpLabels[event.after.assignment.follow_up]}`
+                              : `${event.before.review_status} to ${event.after.review_status}. ${event.after.review_note}`}
+                          </p>) : <p>No recorded review events.</p>}
                         </section>
                         <section className="documentation-audit">
                           <div className="documentation-audit-heading">
@@ -2275,7 +2305,7 @@ export default function Home() {
                   <div>
                     <Button
                       disabled={saving}
-                      onClick={() => review('confirmed')}
+                      onClick={() => void saveReview({ status: 'confirmed' })}
                     >
                       <Check size={14} />
                       Confirm
@@ -2283,18 +2313,32 @@ export default function Home() {
                     <Button
                       disabled={saving}
                       variant="outline"
-                      onClick={() => review('dismissed')}
+                      onClick={() => void saveReview({ status: 'dismissed' })}
                     >
                       Dismiss
                     </Button>
                     <Button
                       disabled={saving}
                       variant="ghost"
-                      onClick={() => review('open')}
+                      onClick={() => void saveReview({ status: 'open' })}
                     >
                       Keep open
                     </Button>
                   </div>
+                </section>
+                <section className="review-assignment">
+                  <h3>Review assignment</h3>
+                  <div className="studio-form-grid">
+                    <label>Assignee<Input value={assignment.assignee} maxLength={120} placeholder="Unassigned"
+                      onChange={event => setAssignment({ ...assignment, assignee: event.target.value })} /></label>
+                    <label>Due date<Input type="date" value={assignment.due_date ?? ''}
+                      onChange={event => setAssignment({ ...assignment, due_date: event.target.value || null })} /></label>
+                    <label>Follow-up status<Picker label="Follow-up status" value={assignment.follow_up} options={followUpLabels}
+                      onChange={value => setAssignment({ ...assignment, follow_up: value as ReviewAssignment['follow_up'] })} /></label>
+                  </div>
+                  <Button type="button" variant="outline" disabled={saving} onClick={() => void saveReview({ assignment })}>
+                    Save assignment
+                  </Button>
                 </section>
               </div>
             </>

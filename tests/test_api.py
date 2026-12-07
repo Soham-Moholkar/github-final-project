@@ -449,3 +449,97 @@ def test_deleting_context_clears_derived_model_text_and_keeps_source_evidence(cl
     assert report.json()["llm_runs"][0]["context_status"] == "deleted"
     assert "Private context for review" not in report.text
     assert "confidential-brief.md" not in report.text
+
+
+def test_review_assignment_uses_revision_and_preserves_disposition(client):
+    queued = client.post("/api/scans", json={"source": "fixture", "repository": "bola-vulnerable"})
+    scan = wait_for_scan(client, queued.json()["id"])
+    finding_id = scan["findings"][0]["id"]
+    url = f"/api/scans/{scan['id']}/findings/{finding_id}"
+    reviewed = client.patch(url, json={"status": "confirmed", "note": "Owner check reviewed."})
+    assert reviewed.status_code == 200
+    assignment = {"assignee": "  Morgan  ", "due_date": "2027-01-12", "follow_up": "in_progress"}
+    assert client.patch(url, json={"assignment": assignment}).status_code == 422
+    assert client.patch(url, json={"assignment": assignment, "expected_review_revision": 0}).status_code == 409
+    result = client.patch(url, json={"assignment": assignment, "expected_review_revision": 1})
+    assert result.status_code == 200
+    finding = result.json()
+    assert finding["assignment"] == {**assignment, "assignee": "Morgan"}
+    assert finding["review_status"] == "confirmed"
+    assert finding["review_note"] == "Owner check reviewed."
+    assert finding["review_revision"] == 2
+    assert client.patch(url, json={
+        "assignment": {**assignment, "due_date": "2027-02-31"}, "expected_review_revision": 2,
+    }).status_code == 422
+    assert client.patch(url, json={"status": "dismissed"}).json()["assignment"] == finding["assignment"]
+    report = client.get(f"/api/scans/{scan['id']}/export").json()
+    assignment_event = report["review_history"][1]
+    assert assignment_event["before"]["assignment"] is None
+    assert assignment_event["after"]["assignment"] == finding["assignment"]
+    assert "Assignee: Morgan" in client.get(f"/api/scans/{scan['id']}/export?format=markdown").text
+
+
+def test_finding_history_uses_comparable_versions_and_marks_recurrence(client):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from invaria.storage import now
+
+    def saved_fixture(variant):
+        response = client.post("/api/scans", json={"source": "fixture", "repository": f"bola-{variant}"})
+        return wait_for_scan(client, response.json()["id"])
+
+    present, absent = saved_fixture("vulnerable"), saved_fixture("fixed")
+    anchor_time = now()
+    versions = (
+        (absent, "a", "https://github.com/Team/Project", "team-project", False),
+        (present, "b", "https://github.com/team/project.git/", "team-project", False),
+        (present, "b", "https://github.com/team/project", "team-project", False),
+        (absent, "c", "https://github.com/team/project", "team-project", False),
+        (present, "d", "https://github.com/team/other", "unrelated", False),
+        (present, "e", "https://github.com/team/project", "team-project", False),
+        (absent, "f", "https://github.com/team/project", "team-project", True),
+    )
+    anchors = {}
+    with Session.begin() as db:
+        for index, (report, commit, repository, marker, incompatible) in enumerate(versions):
+            scan_id = str(uuid4())
+            payload = {**report, "commit": commit * 40}
+            if incompatible:
+                payload["analysis_manifest"] = {**payload["analysis_manifest"], "algorithm_version": "unrelated"}
+            db.add(Scan(id=scan_id, source="github", repository=repository, status="completed",
+                        payload=payload, created_at=anchor_time + timedelta(seconds=index)))
+            anchors[(marker, commit)] = scan_id
+
+    result = client.get(f"/api/scans/{anchors[('team-project', 'f')]}/finding-history")
+    assert result.status_code == 200
+    entries = result.json()["entries"]
+    assert [entry["commit"][0] for entry in entries] == ["a", "b", "c", "e", "f"]
+    assert entries[1]["scan_id"] == anchors[("team-project", "b")]
+    assert entries[0]["comparison"] is None
+    assert entries[1]["comparison"]["counts"]["introduced"] == 1
+    assert entries[2]["comparison"]["counts"]["no_longer_reported"] == 1
+    assert entries[3]["comparison"]["counts"]["recurring"] == 1
+    assert entries[4]["comparison"]["counts"]["no_longer_reported"] == 0
+    assert entries[4]["comparison"]["counts"]["unknown"] == 1
+    assert "snippet" not in result.text
+
+    earlier = client.get(f"/api/scans/{anchors[('team-project', 'c')]}/finding-history").json()
+    assert earlier["entries"][-1]["commit"] == "c" * 40
+
+
+def test_policy_templates_use_existing_invariant_format(client):
+    import json
+
+    from invaria.policy import POLICY_PATH, load_invariants
+
+    response = client.get("/api/invariant-templates")
+    assert response.status_code == 200
+    catalog = response.json()
+    assert catalog["path"] == POLICY_PATH
+    assert {template["id"] for template in catalog["templates"]} == {"ownership", "payment_approval", "state_transition"}
+    for template in catalog["templates"]:
+        rules, warnings = load_invariants({POLICY_PATH: json.dumps(template["manifest"])})
+        assert warnings == []
+        assert len(rules) == 1
+        assert rules[0].id == template["id"]

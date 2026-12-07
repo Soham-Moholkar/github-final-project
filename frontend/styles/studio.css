@@ -62,6 +62,14 @@
 .studio-counts { display: flex; gap: 12px; flex-wrap: wrap; margin: 18px 0; }
 .studio-counts span { display: grid; padding: 12px 16px; border: 1px solid var(--line); border-radius: 9px; font-size: 10px; text-transform: capitalize; }
 .studio-counts strong { font-size: 22px; }
+.finding-timeline ol { list-style: none; padding: 0; }
+.finding-timeline li { overflow-wrap: anywhere; }
+.finding-timeline a, .invariant-templates a { font-weight: 650; text-decoration: underline; }
+.invariant-templates article { border: 1px solid var(--line); padding: 12px; border-radius: 8px; }
+.invariant-templates article h3 { font-size: 13px; margin: 0 0 6px; }
+.invariant-templates article p { margin-bottom: 8px; }
+.review-assignment label { display: grid; gap: 6px; font-size: 12px; }
+.review-assignment > button { margin-top: 14px; }
 @media (max-width: 760px) { .investigation-studio {padding: 16px;} .studio-form-grid,.comparison-columns {grid-template-columns: 1fr;} .studio-form {padding: 14px;} .cinema-controls [data-slot=button] {font-size: 10px; padding: 8px;} }
 @media (prefers-reduced-motion: reduce) { .evidence-cinema * {transition: none !important; animation: none !important;} }
 @media (max-width: 720px) {
